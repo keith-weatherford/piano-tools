@@ -80,7 +80,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
 
   <section class="verdict" id="verdict" data-s="idle" aria-live="polite">
     <div id="word">Ready</div>
-    <div id="detail">Tap Start listening, then strike a key and hold it down.</div>
+    <div id="detail">Tap Start listening, then strike a key and hold it down. Tap Stop when you're done.</div>
     <div id="trend"></div>
   </section>
 
@@ -525,22 +525,35 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
   // resolve a theme color (light-dark()) to an rgb() string the canvas understands
   const probe = document.createElement('i'); probe.style.display = 'none'; document.body.appendChild(probe);
   const css = n => { probe.style.color = 'var(' + n + ')'; return getComputedStyle(probe).color; };
-  let eng = null, ctx = null, wake = null, last = 0, manual = null, st = null;
+  let eng = null, ctx = null, wake = null, last = 0, manual = null, st = null, stream = null, live = false;
 
   const WORKLET = "class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}" +
     "process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===2048){this.port.postMessage(this.b,[this.b.buffer]);this.b=new Float32Array(2048);this.n=0}}}return true}}" +
     "registerProcessor('cap',Cap)";
 
+  async function stop() {
+    live = false;
+    try { if (stream) stream.getTracks().forEach(t => t.stop()); } catch (e) { /* already stopped */ }
+    try { if (ctx) await ctx.close(); } catch (e) { /* already closed */ }
+    try { if (wake) await wake.release(); } catch (e) { /* already released */ }
+    stream = null; ctx = null; wake = null;
+    if (eng) eng.finish();
+    $('mic').textContent = 'Start listening'; $('mic').classList.remove('on');
+    $('lvl').style.width = '0%';
+    render(true);
+  }
   async function start() {
+    if (live) return stop();
     $('msg').textContent = '';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       $('msg').textContent = 'This browser won’t share the microphone with this page. Open it from its https:// address (GitHub Pages) in Chrome, not as a downloaded file.';
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
       ctx = new (window.AudioContext || window.webkitAudioContext)();
-      eng = new D.Engine(ctx.sampleRate);
+      // keep this session's strike history when listening resumes
+      if (!eng || eng.fs !== ctx.sampleRate) eng = new D.Engine(ctx.sampleRate);
       eng.setManual(manual);
       const src = ctx.createMediaStreamSource(stream), mute = ctx.createGain();
       mute.gain.value = 0; mute.connect(ctx.destination);
@@ -548,18 +561,21 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
         const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
         await ctx.audioWorklet.addModule(url);
         const node = new AudioWorkletNode(ctx, 'cap', { numberOfInputs: 1, numberOfOutputs: 1 });
-        node.port.onmessage = e => eng.push(e.data);
+        node.port.onmessage = e => { if (live) eng.push(e.data); };
         src.connect(node); node.connect(mute);
       } else {
         const sp = ctx.createScriptProcessor(2048, 1, 1);
-        sp.onaudioprocess = e => eng.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        sp.onaudioprocess = e => { if (live) eng.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
         src.connect(sp); sp.connect(mute);
       }
       await ctx.resume();
-      $('mic').textContent = 'Listening'; $('mic').classList.add('on'); $('mic').disabled = true;
+      live = true;
+      $('mic').textContent = 'Stop'; $('mic').classList.add('on');
       keepAwake();
       render(true);
     } catch (err) {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      stream = null;
       $('msg').textContent = err && err.name === 'NotAllowedError'
         ? 'Microphone permission was blocked. In Chrome, tap the icon left of the address, allow Microphone, then reload.'
         : 'Couldn’t start the microphone: ' + (err && err.message ? err.message : err);
@@ -568,7 +584,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
   async function keepAwake() {
     try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* not essential */ }
   }
-  document.addEventListener('visibilitychange', () => { if (eng && document.visibilityState === 'visible') { keepAwake(); if (ctx) ctx.resume(); } });
+  document.addEventListener('visibilitychange', () => { if (live && document.visibilityState === 'visible') { keepAwake(); if (ctx) ctx.resume(); } });
 
   const rate = f => f >= 1 ? f.toFixed(1) + ' beats/sec' : '1 beat every ' + (1 / f).toFixed(1) + ' s';
   const cents = c => c < 0.1 ? 'under 0.1¢' : c.toFixed(c < 10 ? 1 : 0) + '¢';
@@ -701,7 +717,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
   $('mic').addEventListener('click', start);
 
   function loop(t) {
-    if (eng) {
+    if (eng && live) {
       const lv = eng.level;
       $('lvl').style.width = Math.max(0, Math.min(100, (lv + 70) / 70 * 100)) + '%';
       $('lvl').style.background = lv > -6 ? css('--beat') : css('--clean');
