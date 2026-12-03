@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#17130f">
+<title>Unison Beat Viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a quiet bench instrument, read at arm's length while one hand holds the lever
+   IDEA: an oscilloscope on the music shelf: the beat is a wave you watch flatten out
+   PICTURE: one large verdict panel, then a trace per partial and a close-up of the peak
+   COLOUR and TYPE: ivory and ebony from the keys; felt green = clean, brass = close, brick = beating
+   LAYOUT: one phone column, verdict first, controls big enough for a thumb */
+:root{color-scheme:light dark;
+  --bg:light-dark(#f5f0e5,#17130f);--card:light-dark(#fffdf7,#221d17);--ink:light-dark(#1d1914,#efe8da);
+  --soft:light-dark(#6b6255,#a89e8e);--line:light-dark(#e2d9c8,#3a3229);
+  --clean:light-dark(#2e6a4c,#79c79a);--close:light-dark(#9a6c17,#e2b458);--beat:light-dark(#a83e27,#ec7e63);--idle:light-dark(#6b6255,#a89e8e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+main{max-width:560px;margin:0 auto;padding:0 14px 40px}
+.top{display:flex;align-items:center;gap:12px;max-width:560px;margin:0 auto;padding:14px 14px 10px}
+h1{font-size:22px;line-height:1.1;margin:0;flex:1;letter-spacing:-.01em}
+h2{font-size:14px;font-weight:600;color:var(--soft);margin:0 0 6px}
+button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 16px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--close);outline-offset:2px}
+#mic{background:var(--ink);color:var(--bg);border:0;font-weight:600}
+#mic.on{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:0 0 12px}
+.meter i{display:block;height:100%;width:0;background:var(--clean);transition:width .08s linear}
+.key{display:grid;grid-template-columns:64px minmax(0,1fr) 64px;gap:10px;align-items:center;margin-bottom:12px}
+.key>button{font-size:28px;height:64px;padding:0}
+.note{text-align:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 8px}
+#note{display:block;font-size:40px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+#mode{min-height:32px;font-size:13px;padding:0 12px;margin-top:4px;color:var(--soft)}
+#mode.locked{color:var(--ink);border-color:var(--ink)}
+.verdict{--c:var(--idle);border-radius:18px;padding:18px 18px 16px;margin-bottom:14px;background:color-mix(in srgb,var(--c) 14%,var(--card));border:2px solid color-mix(in srgb,var(--c) 55%,transparent)}
+.verdict[data-s=clean]{--c:var(--clean)}.verdict[data-s=close]{--c:var(--close)}.verdict[data-s=beating]{--c:var(--beat)}
+#word{font-size:46px;font-weight:700;line-height:1.05;color:var(--c);letter-spacing:-.02em}
+#detail{font-size:17px;margin-top:6px;font-variant-numeric:tabular-nums}
+#trend{font-size:16px;margin-top:10px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--c) 35%,transparent);font-weight:600}
+#trend:empty{display:none}
+section.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 12px 10px;margin-bottom:12px}
+.row{display:grid;grid-template-columns:88px minmax(0,1fr);gap:8px;align-items:center;padding:4px 0}
+.row+.row{border-top:1px solid var(--line)}
+.lab{font-size:13px;line-height:1.3;color:var(--soft)}.lab b{display:block;color:var(--ink);font-size:14px}
+.row canvas,.fig canvas{width:100%;height:64px;display:block}
+.fig canvas{height:120px}
+.hint{font-size:13px;color:var(--soft);margin:6px 0 0}
+#hist{list-style:none;margin:0;padding:0}
+#hist li{display:flex;gap:10px;align-items:baseline;padding:6px 0;font-variant-numeric:tabular-nums}
+#hist li+li{border-top:1px solid var(--line)}
+#hist .dot{width:10px;height:10px;border-radius:50%;flex:none;align-self:center}
+#hist .ago{margin-left:auto;color:var(--soft);font-size:13px;white-space:nowrap}
+#hist:empty::after{content:"No strikes on this key yet.";color:var(--soft);font-size:14px}
+.msg{background:color-mix(in srgb,var(--beat) 14%,var(--card));border:1px solid var(--beat);border-radius:12px;padding:10px 12px;margin-bottom:12px}
+.msg:empty{display:none}
+details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px}
+summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}details p{margin:0 0 12px}
+@media (prefers-reduced-motion:reduce){.meter i{transition:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Unison beat viewer</h1>
+  <button id="mic" type="button">Start listening</button>
+</header>
+<main>
+  <div class="meter" aria-hidden="true"><i id="lvl"></i></div>
+  <div class="msg" id="msg" role="alert"></div>
+
+  <div class="key">
+    <button id="down" type="button" aria-label="One key lower">−</button>
+    <div class="note"><span id="note">—</span><button id="mode" type="button">Auto-detect</button></div>
+    <button id="up" type="button" aria-label="One key higher">+</button>
+  </div>
+
+  <section class="verdict" id="verdict" data-s="idle" aria-live="polite">
+    <div id="word">Ready</div>
+    <div id="detail">Tap Start listening, then strike a key and hold it down.</div>
+    <div id="trend"></div>
+  </section>
+
+  <section class="box">
+    <h2>Loudness swing on each partial, with the fade removed</h2>
+    <div id="rows"><p class="hint">A steady wave here is the beat. Flat means the two strings agree.</p></div>
+  </section>
+
+  <section class="box">
+    <h2 id="zt">Close-up of the partial</h2>
+    <div class="fig"><canvas id="zc"></canvas></div>
+    <p class="hint">One sharp peak: strings together. Two peaks or a broad hump: strings apart.</p>
+  </section>
+
+  <section class="box">
+    <h2 id="ht">Strikes on this key</h2>
+    <ol id="hist"></ol>
+  </section>
+
+  <details>
+    <summary>How to use it</summary>
+    <ol>
+      <li>Get each string close with PianoMeter first. This page is for the last few cents.</li>
+      <li>Mute so exactly two strings of the note sound: the center string and the one you're adjusting.</li>
+      <li>Set the phone on the music shelf, close to the strings. The screen stays on while listening.</li>
+      <li>Strike firmly and <b>hold the key down</b> for 3–5 seconds. Letting go drops the damper and cuts the reading short.</li>
+      <li>Turn the pin a hair and strike again. "Better than last strike" means keep going the same way in smaller steps; "Worse" means go back the other way.</li>
+      <li>When it says Clean, pull the mute and move on.</li>
+    </ol>
+    <p>The key is detected for you. If it shows the wrong key, tap − or + to lock the right one; tap the lock button again to go back to auto-detect.</p>
+    <p>If one string wavers on its own (a "false beat"), it will never read clean. Mute the other string and strike: if it still wavers, get the unison as calm as you can and move on.</p>
+  </details>
+</main>
+<script>// Unison beat analysis engine. Pure JS, no DOM, so it can be tested in Node.
+// Signal path per partial: complex heterodyne at the partial frequency ->
+// 4th-order Butterworth low-pass -> decimate to ~200 Hz -> envelope.
+// Beats = periodic variation of the log envelope after the decay is removed.
+(function (root) {
+  'use strict';
+
+  const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+  const noteName = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
+  const noteFreq = (m, a4 = 440) => a4 * Math.pow(2, (m - 69) / 12);
+  const MIN_MIDI = 21, MAX_MIDI = 108;
+  const DB = 20 / Math.LN10; // nepers -> dB
+
+  // ---------- FFT (in-place, radix-2, complex) ----------
+  function fft(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        let t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) {
+          const a = i + k, b = a + len / 2;
+          const tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - tr; im[b] = im[a] - ti;
+          re[a] += tr; im[a] += ti;
+          const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
+        }
+      }
+    }
+  }
+
+  // ---------- Butterworth low-pass biquad (RBJ), Direct Form II transposed ----------
+  function lowpass(fs, fc, q) {
+    const w = 2 * Math.PI * fc / fs, cw = Math.cos(w), al = Math.sin(w) / (2 * q);
+    const a0 = 1 + al;
+    return { b0: (1 - cw) / 2 / a0, b1: (1 - cw) / a0, b2: (1 - cw) / 2 / a0, a1: -2 * cw / a0, a2: (1 - al) / a0 };
+  }
+
+  // One partial: mixes the signal down to 0 Hz and keeps a narrow band around it.
+  class Channel {
+    constructor(fs, n, fc, cutoff, decim) {
+      this.n = n; this.fc = fc; this.cutoff = cutoff; this.decim = decim; this.fd = fs / decim;
+      const d = 2 * Math.PI * fc / fs;
+      this.dr = Math.cos(d); this.di = Math.sin(d);
+      this.pr = 1; this.pi = 0; this.cnt = 0; this.norm = 0;
+      this.f = [lowpass(fs, cutoff, 0.5411961), lowpass(fs, cutoff, 1.3065630)];
+      this.sr = [0, 0, 0, 0]; this.si = [0, 0, 0, 0]; // two stages x two states, real and imag
+      this.re = []; this.im = [];
+    }
+    process(x, from, to) {
+      const [f1, f2] = this.f, sr = this.sr, si = this.si, dec = this.decim, dr = this.dr, di = this.di;
+      let pr = this.pr, pi = this.pi, cnt = this.cnt;
+      for (let i = from; i < to; i++) {
+        const v = x[i];
+        let r = v * pr, m = -v * pi;
+        // stage 1
+        let yr = f1.b0 * r + sr[0]; sr[0] = f1.b1 * r - f1.a1 * yr + sr[1]; sr[1] = f1.b2 * r - f1.a2 * yr;
+        let yi = f1.b0 * m + si[0]; si[0] = f1.b1 * m - f1.a1 * yi + si[1]; si[1] = f1.b2 * m - f1.a2 * yi;
+        // stage 2
+        r = yr; m = yi;
+        yr = f2.b0 * r + sr[2]; sr[2] = f2.b1 * r - f2.a1 * yr + sr[3]; sr[3] = f2.b2 * r - f2.a2 * yr;
+        yi = f2.b0 * m + si[2]; si[2] = f2.b1 * m - f2.a1 * yi + si[3]; si[3] = f2.b2 * m - f2.a2 * yi;
+        if (++cnt >= dec) { cnt = 0; this.re.push(2 * yr); this.im.push(2 * yi); }
+        const npr = pr * dr - pi * di; pi = pr * di + pi * dr; pr = npr;
+        if (++this.norm >= 1024) { this.norm = 0; const g = 1 / Math.hypot(pr, pi); pr *= g; pi *= g; }
+      }
+      this.pr = pr; this.pi = pi; this.cnt = cnt;
+    }
+  }
+
+  // ---------- Note detection ----------
+  // Spectrum of ~0.34 s after the strike; scores every key by the geometric mean of
+  // its first few partials, then checks whether a lower key explains the spectrum better
+  // (guards against octave/twelfth errors when the fundamental is weak, as in the bass).
+  function spectrum(x, fs, N) {
+    const re = new Float64Array(N), im = new Float64Array(N);
+    for (let i = 0; i < N && i < x.length; i++) re[i] = x[i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)));
+    fft(re, im);
+    const mag = new Float64Array(N / 2);
+    for (let k = 0; k < N / 2; k++) mag[k] = Math.hypot(re[k], im[k]);
+    return { mag, df: fs / N };
+  }
+  function peakNear(sp, f) { // returns {mag, freq} of the largest bin in [lo, hi]
+    const { mag, df } = sp;
+    let lo = Math.max(1, Math.floor(f[0] / df)), hi = Math.min(mag.length - 2, Math.ceil(f[1] / df));
+    let best = -1, bm = 0;
+    for (let k = lo; k <= hi; k++) if (mag[k] > bm) { bm = mag[k]; best = k; }
+    if (best < 0) return { mag: 0, freq: (f[0] + f[1]) / 2 };
+    const a = Math.log(mag[best - 1] + 1e-12), b = Math.log(mag[best] + 1e-12), c = Math.log(mag[best + 1] + 1e-12);
+    const den = a - 2 * b + c, off = den < 0 ? 0.5 * (a - c) / den : 0;
+    return { mag: bm, freq: (best + Math.max(-0.5, Math.min(0.5, off))) * df };
+  }
+  // Search window for partial k of a key with nominal fundamental f (allows +-45 cents and stretch).
+  const win = (f, k) => [k * f * 0.98, k * f * 1.02 * Math.sqrt(1 + (f < 130 ? 0.0008 : 0.0015) * k * k)];
+
+  function detectNote(x, fs) {
+    const N = 16384, sp = spectrum(x, fs, N);
+    let maxMag = 0;
+    for (let k = Math.ceil(25 / sp.df); k < Math.min(sp.mag.length, 9000 / sp.df); k++) maxMag = Math.max(maxMag, sp.mag[k]);
+    if (maxMag <= 0) return null;
+    // floor = the larger of -50 dB and the room-noise level, so noise can't vote for a key
+    const band = Array.from(sp.mag.subarray(Math.ceil(25 / sp.df), Math.floor(9000 / sp.df))).sort((a, b) => a - b);
+    const floor = Math.max(maxMag * 0.003, 4 * band[band.length >> 1]);
+    const mags = (m, ks) => ks.map(k => peakNear(sp, win(noteFreq(m), k)).mag);
+    let best = -1, bestScore = -Infinity;
+    for (let m = MIN_MIDI; m <= MAX_MIDI; m++) {
+      const f = noteFreq(m), K = Math.max(1, Math.min(f < 130 ? 8 : 6, Math.floor(5000 / f)));
+      const ks = []; for (let k = 1; k <= K; k++) ks.push(k);
+      const ms = mags(m, ks);
+      // geometric mean, with the fundamental optional below ~C3 (often weak on uprights)
+      let s = 0; for (let i = 0; i < ms.length; i++) s += Math.log(Math.max(ms[i], floor));
+      let score = s / ms.length;
+      if (f < 130 && ms.length > 2) {
+        let s2 = 0; for (let i = 1; i < ms.length; i++) s2 += Math.log(Math.max(ms[i], floor));
+        score = Math.max(score, s2 / (ms.length - 1) - 0.15);
+      }
+      if (score > bestScore) { bestScore = score; best = m; }
+    }
+    // Sub-harmonic check: does a lower key (octave, twelfth, two octaves) have real energy
+    // at the partials the chosen key cannot explain?
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const [d, div] of [[12, 2], [19, 3], [24, 4]]) {
+        const c = best - d;
+        if (c < MIN_MIDI) continue;
+        // "own": partials of the lower key that the chosen key (or its octave below) cannot explain
+        const own = [], shared = [];
+        const fc = noteFreq(c), lim = 9000 / fc;
+        for (let k = 1; k <= 7 && k <= lim; k++) { if (k % div === 0) shared.push(k); else if (!(div === 4 && k % 2 === 0)) own.push(k); }
+        if (!own.length || !shared.length) continue;
+        const o = mags(c, own), sh = mags(c, shared);
+        const om = o.slice().sort((a, b) => b - a), shm = Math.max(...sh);
+        // the lower key wins if partials only it can explain are clearly present
+        const two = om.length > 1 && om[1] > 0.12 * shm && om[1] > 8 * floor;
+        const one = om[0] > 0.3 * shm && om[0] > 8 * floor;
+        if (two || one) { best = c; changed = true; break; }
+      }
+    }
+    return { midi: best, sp, maxMag };
+  }
+
+  // Which partials to watch for a key: the bass fundamental is weak, the treble's upper partials are faint.
+  // Higher partials beat n times faster than the fundamental, so they reveal small mismatches sooner.
+  function partialsFor(m) {
+    const f = noteFreq(m);
+    if (f < 110) return [2, 4, 8];
+    if (f < 520) return [1, 2, 4];
+    if (f < 1000) return [1, 2, 3];
+    if (f < 2000) return [1, 2];
+    return [1];
+  }
+
+  // ---------- Beat analysis on one channel ----------
+  function analyzeChannel(ch, f0) {
+    const fd = ch.fd, skip = Math.round(0.25 * fd);
+    const n0 = ch.re.length;
+    if (n0 < skip + fd * 1.2) return null;
+    const env = new Float64Array(n0);
+    let mx = 0;
+    for (let i = 0; i < n0; i++) { env[i] = Math.hypot(ch.re[i], ch.im[i]); if (i >= skip && env[i] > mx) mx = env[i]; }
+    if (mx <= 0) return null;
+    // usable span: from 0.25 s after the strike until the partial is 50 dB down
+    let end = n0;
+    for (let i = n0 - 1; i > skip; i--) { if (env[i] > mx * 0.00316) { end = i + 1; break; } }
+    const L = end - skip;
+    if (L < fd * 1.2) return null;
+    const T = L / fd, eps = mx * 1e-3;
+    const t = new Float64Array(L), y = new Float64Array(L);
+    for (let i = 0; i < L; i++) { t[i] = (i / (L - 1)) * 2 - 1; y[i] = Math.log(env[skip + i] + eps); }
+    // remove the decay (piano notes fade in two stages) with a least-squares cubic
+    const deg = 3, G = [], h = [];
+    for (let a = 0; a <= deg; a++) { G.push(new Array(deg + 1).fill(0)); h.push(0); }
+    for (let i = 0; i < L; i++) {
+      const pw = [1]; for (let a = 1; a <= 2 * deg; a++) pw.push(pw[a - 1] * t[i]);
+      for (let a = 0; a <= deg; a++) { h[a] += pw[a] * y[i]; for (let b = 0; b <= deg; b++) G[a][b] += pw[a + b]; }
+    }
+    const c = solve(G, h);
+    const r = new Float64Array(L);
+    for (let i = 0; i < L; i++) { let v = 0, p = 1; for (let a = 0; a <= deg; a++) { v += c[a] * p; p *= t[i]; } r[i] = y[i] - v; }
+    // spectrum of the residual
+    const N = 8192, re = new Float64Array(N), im = new Float64Array(N);
+    let wsum = 0;
+    for (let i = 0; i < L; i++) { const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (L - 1)); re[i] = r[i] * w; wsum += w; }
+    fft(re, im);
+    const df = fd / N, P = k => re[k] * re[k] + im[k] * im[k];
+    const fmin = Math.max(0.15, 2 / T), fmax = Math.min(ch.cutoff * 0.9, 15);
+    const k0 = Math.ceil(fmin / df), k1 = Math.floor(fmax / df);
+    let kb = -1, pb = 0, tot = 0, cntb = 0;
+    for (let k = k0; k <= k1; k++) { const p = P(k); tot += p; cntb++; if (p > pb) { pb = p; kb = k; } }
+    // prefer the fundamental of the beat waveform if a strong peak sits at half the frequency
+    const half = Math.round(kb / 2);
+    if (kb > 0 && half >= k0) {
+      let ph = 0, kh = half;
+      for (let k = half - 2; k <= half + 2; k++) if (k >= k0 && P(k) > ph) { ph = P(k); kh = k; }
+      if (ph > 0.3 * pb && kh > k0) { kb = kh; pb = ph; }
+    }
+    // also report the residual swing, so very slow beats show up as "unsure" rather than "clean"
+    let rms = 0; for (let i = 0; i < L; i++) rms += r[i] * r[i]; rms = Math.sqrt(rms / L);
+    // energy just below the band means the real beat is slower than this window can resolve
+    let below = 0; for (let k = Math.max(2, Math.floor(k0 / 3)); k < k0; k++) below = Math.max(below, P(k));
+    const interior = kb > k0 && kb < k1 && pb >= P(kb - 1) && pb >= P(kb + 1) && pb > below;
+    if (kb < 1 || !interior) return { T, detected: false, fmin, rmsDb: rms * DB, env, skip, end, r };
+    const a = Math.log(P(kb - 1) + 1e-30), b = Math.log(pb + 1e-30), cc = Math.log(P(kb + 1) + 1e-30);
+    const den = a - 2 * b + cc, off = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (a - cc) / den)) : 0;
+    const fb = (kb + off) * df;
+    const amp = 2 * Math.sqrt(pb) / wsum;          // nepers
+    const depthDb = 2 * amp * DB;                  // peak-to-peak swing in dB
+    const mean = tot / Math.max(1, cntb);
+    // energy concentration: peak +-2 bins vs. the band
+    let pk = 0; for (let k = kb - 3; k <= kb + 3; k++) if (k >= k0 && k <= k1) pk += P(k);
+    const conc = pk / Math.max(1e-30, tot);
+    const conf = pb / Math.max(1e-30, mean);
+    const detected = depthDb >= 0.6 && conf >= 6 && conc >= 0.12;
+    return { T, detected, fb, depthDb, conf, conc, fmin, rmsDb: rms * DB, env, skip, end, r };
+  }
+
+  function solve(A, b) { // Gauss-Jordan with partial pivoting
+    const n = b.length, M = A.map((row, i) => row.concat([b[i]]));
+    for (let i = 0; i < n; i++) {
+      let p = i; for (let j = i + 1; j < n; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j;
+      [M[i], M[p]] = [M[p], M[i]];
+      for (let j = 0; j < n; j++) if (j !== i) { const f = M[j][i] / M[i][i]; for (let k = i; k <= n; k++) M[j][k] -= f * M[i][k]; }
+    }
+    return M.map((row, i) => row[n] / row[i]);
+  }
+
+  // Zoomed spectrum around one partial, from the mixed-down signal.
+  function zoom(ch) {
+    const fd = ch.fd, skip = Math.round(0.25 * fd), L = ch.re.length - skip;
+    if (L < fd) return null;
+    const N = 4096, re = new Float64Array(N), im = new Float64Array(N);
+    for (let i = 0; i < L && i < N; i++) {
+      const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (Math.min(L, N) - 1));
+      re[i] = ch.re[skip + i] * w; im[i] = ch.im[skip + i] * w;
+    }
+    fft(re, im);
+    const span = ch.cutoff * 0.8, out = [];
+    let mx = 0;
+    for (let k = -Math.floor(span / (fd / N)); k <= Math.floor(span / (fd / N)); k++) {
+      const j = (k + N) % N, p = Math.hypot(re[j], im[j]);
+      out.push([k * fd / N, p]); if (p > mx) mx = p;
+    }
+    return { pts: out.map(([f, p]) => [f, 20 * Math.log10(p / mx + 1e-6)]), span };
+  }
+
+  // ---------- Engine ----------
+  class Engine {
+    constructor(fs) {
+      this.fs = fs;
+      this.decim = Math.max(1, Math.round(fs / 200));
+      this.buf = new Float32Array(Math.round(fs * 14)); // ring buffer of raw audio
+      this.pos = 0;                                     // absolute sample count
+      this.blk = Math.round(fs * 0.01);
+      this.acc = 0; this.accN = 0;                      // energy accumulator for 10 ms blocks
+      this.slow = 0; this.noise = 1e-7; this.lastOnset = -1e12; this.level = -120;
+      this.manual = null; this.strike = null; this.history = [];
+    }
+    setManual(m) { this.manual = m; }
+    push(x) {
+      const start = this.pos, B = this.buf, n = B.length;
+      for (let i = 0; i < x.length; i++) {
+        B[(start + i) % n] = x[i];
+        this.acc += x[i] * x[i];
+        if (++this.accN >= this.blk) this.block(start + i + 1);
+      }
+      this.pos += x.length;
+      const s = this.strike;
+      if (s && !s.done) {
+        if (!s.channels && this.pos >= s.onset + Math.round(0.06 * this.fs) + 16384) this.setup(s);
+        if (s.channels) this.feed(s);
+        if (this.pos - s.onset > this.fs * 12) this.finish();
+      }
+    }
+    block(at) {
+      const e = this.acc / this.accN; this.acc = 0; this.accN = 0;
+      this.level = 10 * Math.log10(e + 1e-14);
+      const quiet = !this.strike || this.strike.done;
+      if (e > 6 * this.slow + 1e-9 && e > 4e-6 && at - this.lastOnset > this.fs * 0.3 && e > 20 * this.noise) {
+        if (this.strike && !this.strike.done) this.finish();
+        this.lastOnset = at;
+        this.strike = { onset: at - this.blk, done: false, channels: null, midi: null, peak: e };
+      }
+      if (this.strike && !this.strike.done) {
+        this.strike.peak = Math.max(this.strike.peak, e);
+        // the note has died into the room noise
+        if (at - this.strike.onset > this.fs * 1.5 && e < Math.max(this.noise * 3, this.strike.peak * 1e-5)) this.finish();
+      }
+      if (quiet) this.noise = this.noise * 0.98 + 0.02 * Math.min(e, this.noise * 4 + 1e-10);
+      this.slow = this.slow * 0.9 + 0.1 * e;
+    }
+    raw(from, to) { // copy of absolute range
+      const n = this.buf.length, out = new Float32Array(to - from);
+      for (let i = from; i < to; i++) out[i - from] = this.buf[i % n];
+      return out;
+    }
+    setup(s) {
+      const a = s.onset + Math.round(0.06 * this.fs);
+      const det = detectNote(this.raw(a, a + 16384), this.fs);
+      if (!det) { s.done = true; return; }
+      s.midi = this.manual != null ? this.manual : det.midi;
+      s.auto = det.midi;
+      const f0 = noteFreq(s.midi);
+      const cutoff = Math.max(8, Math.min(20, 0.3 * f0));
+      s.channels = partialsFor(s.midi).map(n => {
+        const pk = peakNear(det.sp, win(f0, n));
+        const ok = pk.mag > det.maxMag * 0.003;
+        const fc = ok ? pk.freq : n * f0 * Math.sqrt(1 + 0.0004 * n * n);
+        return new Channel(this.fs, n, fc, cutoff, this.decim);
+      });
+      s.f0 = s.channels[0].fc / s.channels[0].n;
+      s.fed = s.onset;
+    }
+    feed(s, upTo) {
+      const to = upTo != null ? upTo : this.pos;
+      if (to <= s.fed) return;
+      const x = this.raw(s.fed, to);
+      for (const ch of s.channels) ch.process(x, 0, x.length);
+      s.fed = to;
+    }
+    finish() {
+      const s = this.strike;
+      if (!s || s.done) return;
+      s.done = true; s.end = this.pos;
+      this.record(s);
+    }
+    record(s) {
+      const r = s.channels ? this.result(s) : null;
+      s.final = r;
+      if (s.hist) { const i = this.history.indexOf(s.hist); if (i >= 0) this.history.splice(i, 1); s.hist = null; }
+      if (r && r.status !== 'listening') {
+        s.hist = { midi: s.midi, cents: r.cents, df: r.df, status: r.status, bound: r.bound, boundCents: r.boundCents, topRate: r.topRate, t: Date.now() };
+        this.history.push(s.hist);
+      }
+      if (this.history.length > 60) this.history.shift();
+    }
+    // The person corrected the key: redo the current strike from the buffered audio.
+    reanalyze() {
+      const s = this.strike;
+      if (!s || !s.channels || this.pos - s.onset > this.buf.length - this.fs) return;
+      s.channels = null;
+      this.setup(s);
+      if (!s.channels) return;
+      this.feed(s, s.done ? s.end : this.pos);
+      if (s.done) this.record(s);
+    }
+    result(s) {
+      const parts = s.channels.map(ch => ({ ch, a: analyzeChannel(ch, s.f0) }));
+      const ready = parts.filter(p => p.a);
+      if (!ready.length) return { status: 'listening', parts };
+      const det = ready.filter(p => p.a.detected);
+      const T = Math.max(...ready.map(p => p.a.T));
+      let df = null, bound = null, best = null;
+      if (det.length) {
+        best = det.reduce((x, y) => (y.a.conf * y.a.depthDb > x.a.conf * x.a.depthDb ? y : x));
+        // if partials disagree, trust the lowest one: a big mismatch can push the second string
+        // outside a higher partial's band, which then reports a false, slower beat
+        const low = det.reduce((x, y) => (y.ch.n < x.ch.n ? y : x));
+        const dBest = best.a.fb / best.ch.n, dLow = low.a.fb / low.ch.n;
+        if (Math.abs(dBest - dLow) > 0.3 * Math.max(dBest, dLow) && dLow * best.ch.n > 0.9 * best.ch.cutoff) best = low;
+        df = best.a.fb / best.ch.n;
+      } else {
+        // nothing faster than fmin on any partial: the strings are within fmin/n of each other
+        bound = Math.min(...ready.map(p => p.a.fmin / p.ch.n));
+      }
+      const cents = d => 1200 * Math.log2(1 + d / s.f0);
+      // Judge by what the ear hears: the beat rate on the highest partial being watched.
+      const nTop = Math.max(...s.channels.map(c => c.n));
+      let status;
+      if (df != null) { const bh = df * nTop; status = bh < 0.3 ? 'clean' : bh < 1 ? 'close' : 'beating'; }
+      else status = T >= (s.done ? 1.5 : 3) ? 'clean' : 'listening'; // short treble notes get judged once they die away
+      return {
+        status, df, cents: df != null ? cents(df) : null, bound, boundCents: bound != null ? cents(bound) : null,
+        T, nTop, topRate: df != null ? df * nTop : null, best: best ? { n: best.ch.n, fb: best.a.fb, depthDb: best.a.depthDb } : null, parts
+      };
+    }
+    // Snapshot for the UI.
+    state() {
+      const s = this.strike;
+      const out = { level: this.level, history: this.history, manual: this.manual };
+      if (!s) { out.phase = 'idle'; return out; }
+      out.phase = s.done ? 'done' : s.channels ? 'analyzing' : 'listening';
+      out.midi = s.midi; out.auto = s.auto; out.f0 = s.f0; out.hist = s.hist || null;
+      if (s.channels) {
+        const r = s.done && s.final ? s.final : this.result(s);
+        out.result = r;
+        out.zoom = zoom((r.best && s.channels.find(c => c.n === r.best.n)) || s.channels[0]);
+      }
+      return out;
+    }
+  }
+
+  const api = { Engine, detectNote, noteName, noteFreq, partialsFor, analyzeChannel, Channel, fft };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.UnisonDSP = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+{
+  const D = window.UnisonDSP, $ = id => document.getElementById(id);
+  // resolve a theme color (light-dark()) to an rgb() string the canvas understands
+  const probe = document.createElement('i'); probe.style.display = 'none'; document.body.appendChild(probe);
+  const css = n => { probe.style.color = 'var(' + n + ')'; return getComputedStyle(probe).color; };
+  let eng = null, ctx = null, wake = null, last = 0, manual = null, st = null;
+
+  const WORKLET = "class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}" +
+    "process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===2048){this.port.postMessage(this.b,[this.b.buffer]);this.b=new Float32Array(2048);this.n=0}}}return true}}" +
+    "registerProcessor('cap',Cap)";
+
+  async function start() {
+    $('msg').textContent = '';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $('msg').textContent = 'This browser won’t share the microphone with this page. Open it from its https:// address (GitHub Pages) in Chrome, not as a downloaded file.';
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      eng = new D.Engine(ctx.sampleRate);
+      eng.setManual(manual);
+      const src = ctx.createMediaStreamSource(stream), mute = ctx.createGain();
+      mute.gain.value = 0; mute.connect(ctx.destination);
+      if (ctx.audioWorklet) {
+        const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+        await ctx.audioWorklet.addModule(url);
+        const node = new AudioWorkletNode(ctx, 'cap', { numberOfInputs: 1, numberOfOutputs: 1 });
+        node.port.onmessage = e => eng.push(e.data);
+        src.connect(node); node.connect(mute);
+      } else {
+        const sp = ctx.createScriptProcessor(2048, 1, 1);
+        sp.onaudioprocess = e => eng.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+        src.connect(sp); sp.connect(mute);
+      }
+      await ctx.resume();
+      $('mic').textContent = 'Listening'; $('mic').classList.add('on'); $('mic').disabled = true;
+      keepAwake();
+      render(true);
+    } catch (err) {
+      $('msg').textContent = err && err.name === 'NotAllowedError'
+        ? 'Microphone permission was blocked. In Chrome, tap the icon left of the address, allow Microphone, then reload.'
+        : 'Couldn’t start the microphone: ' + (err && err.message ? err.message : err);
+    }
+  }
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* not essential */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (eng && document.visibilityState === 'visible') { keepAwake(); if (ctx) ctx.resume(); } });
+
+  const rate = f => f >= 1 ? f.toFixed(1) + ' beats/sec' : '1 beat every ' + (1 / f).toFixed(1) + ' s';
+  const cents = c => c < 0.1 ? 'under 0.1¢' : c.toFixed(c < 10 ? 1 : 0) + '¢';
+  const WORDS = { clean: 'Clean', close: 'Close', beating: 'Beating', listening: 'Listening…', idle: 'Strike a key' };
+
+  // metric for comparing strikes: the mismatch in Hz, or the bound when no beat was found
+  const gap = h => h.df != null ? h.df : (h.bound != null ? h.bound * 0.5 : null);
+
+  function trend(cur, prev) {
+    if (!cur || !prev || cur.status === 'listening') return '';
+    if (cur.status === 'clean') return 'Clean — pull the mute and move on.';
+    const a = gap(cur), b = gap(prev);
+    if (a == null || b == null || b <= 0) return '';
+    const r = a / b;
+    if (r < 0.8) return 'Better than last strike. Keep going the same way, in smaller steps.';
+    if (r > 1.25) return 'Worse than last strike. Turn the pin back the other way.';
+    return 'About the same as last strike. Turn a touch more.';
+  }
+
+  function render(force) {
+    if (!eng) return;
+    st = eng.state();
+    const midi = manual != null ? manual : st.midi;
+    $('note').textContent = midi != null ? D.noteName(midi) : '—';
+    $('mode').textContent = manual != null ? 'Locked · tap for auto' : 'Auto-detect';
+    $('mode').classList.toggle('locked', manual != null);
+
+    const r = st.result, v = $('verdict');
+    let s = 'idle', detail = 'Strike a key and hold it down for 3–5 seconds.';
+    if (st.phase === 'listening') { s = 'listening'; detail = 'Hold the key down…'; }
+    if (r) {
+      s = r.status;
+      if (s === 'listening') detail = 'Hold the key down — about 3 seconds of ringing needed.';
+      else if (r.df != null) detail = rate(r.best.fb) + ' on partial ' + r.best.n + ' · strings about ' + cents(r.cents) + ' apart';
+      else detail = 'No beat in ' + r.T.toFixed(1) + ' s of ringing · within ' + cents(r.boundCents);
+    }
+    v.dataset.s = s;
+    $('word').textContent = WORDS[s];
+    $('detail').textContent = detail;
+
+    // trend: this strike against the previous finished strike on the same key
+    const same = eng.history.filter(h => h.midi === st.midi && h !== st.hist);
+    const prev = same[same.length - 1];
+    const cur = st.hist || (r ? { status: r.status, df: r.df, bound: r.bound } : null);
+    $('trend').textContent = prev && Date.now() - prev.t < 5 * 60e3 ? trend(cur, prev) : '';
+
+    drawRows(r);
+    drawZoom(st.zoom, r);
+    drawHist(midi);
+  }
+
+  function sizeCanvas(c) {
+    const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    return { g, w, h };
+  }
+
+  function drawRows(r) {
+    const box = $('rows');
+    if (!r || !r.parts) return;
+    if (box.dataset.n !== r.parts.map(p => p.ch.n).join()) {
+      box.dataset.n = r.parts.map(p => p.ch.n).join();
+      box.innerHTML = r.parts.map(p => '<div class="row"><div class="lab"><b>Partial ' + p.ch.n + '</b><span></span></div><canvas></canvas></div>').join('');
+    }
+    const rows = box.querySelectorAll('.row'), col = { clean: '--clean', close: '--close', beating: '--beat' };
+    r.parts.forEach((p, i) => {
+      const lab = rows[i].querySelector('span'), c = rows[i].querySelector('canvas');
+      const { g, w, h } = sizeCanvas(c);
+      g.strokeStyle = css('--line'); g.lineWidth = 1; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+      const a = p.a;
+      if (!a) { lab.textContent = 'waiting'; return; }
+      const sR = a.detected ? (a.fb / p.ch.n * r.nTop < 0.3 ? 'clean' : a.fb / p.ch.n * r.nTop < 1 ? 'close' : 'beating') : 'clean';
+      // a partial whose reading disagrees with the overall answer is shown as unclear, not as a second opinion
+      const agrees = !a.detected || r.df == null || Math.abs(a.fb / p.ch.n - r.df) <= 0.35 * r.df;
+      lab.textContent = !a.detected ? 'no beat' : agrees ? rate(a.fb) : 'unclear';
+      const y = a.r, n = y.length;
+      let m = 1; for (let k = 0; k < n; k++) m = Math.max(m, Math.abs(y[k] * 8.686));
+      m = Math.min(12, Math.ceil(m));
+      const fd = p.ch.fd, span = Math.max(4, n / fd);
+      g.strokeStyle = css(col[sR]); g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
+      const step = Math.max(1, Math.floor(n / (w * 2)));
+      for (let k = 0; k < n; k += step) {
+        const X = (k / fd) / span * w, Y = h / 2 - (y[k] * 8.686) / m * (h / 2 - 4);
+        k ? g.lineTo(X, Y) : g.moveTo(X, Y);
+      }
+      g.stroke();
+      g.fillStyle = css('--soft'); g.font = '11px "Instrument Sans",system-ui'; g.textAlign = 'right';
+      g.fillText('±' + m + ' dB · ' + span.toFixed(0) + ' s', w - 2, 12);
+    });
+  }
+
+  function drawZoom(z, r) {
+    const c = $('zc'), { g, w, h } = sizeCanvas(c);
+    if (!z || !r || !r.parts) { $('zt').textContent = 'Close-up of the partial'; return; }
+    const n = r.best ? r.best.n : r.parts[0].ch.n;
+    $('zt').textContent = 'Close-up around partial ' + n + ' (±' + z.span.toFixed(0) + ' Hz)';
+    const X = f => (f + z.span) / (2 * z.span) * w, Y = db => 6 + (-db / 50) * (h - 24);
+    g.strokeStyle = css('--line'); g.lineWidth = 1; g.beginPath(); g.moveTo(X(0), 0); g.lineTo(X(0), h - 16); g.stroke();
+    g.fillStyle = css('--soft'); g.font = '11px "Instrument Sans",system-ui'; g.textAlign = 'center';
+    const t = z.span > 10 ? 10 : 5;
+    for (let f = -Math.floor(z.span / t) * t; f <= z.span; f += t) g.fillText((f > 0 ? '+' : '') + f + ' Hz', X(f), h - 3);
+    g.strokeStyle = css('--ink'); g.lineWidth = 1.8; g.beginPath();
+    z.pts.forEach(([f, db], k) => { const yy = Y(Math.max(-50, db)); k ? g.lineTo(X(f), yy) : g.moveTo(X(f), yy); });
+    g.stroke();
+  }
+
+  function drawHist(midi) {
+    const list = eng.history.filter(h => h.midi === midi).slice(-6).reverse();
+    $('ht').textContent = midi != null ? 'Strikes on ' + D.noteName(midi) : 'Strikes on this key';
+    const col = { clean: '--clean', close: '--close', beating: '--beat' }, now = Date.now();
+    $('hist').innerHTML = list.map(h => {
+      const what = h.df != null ? cents(h.cents) + ' apart' : 'within ' + cents(h.boundCents);
+      const ago = Math.round((now - h.t) / 1000);
+      return '<li><span class="dot" style="background:var(' + col[h.status] + ')"></span><span><b>' + WORDS[h.status] + '</b> · ' + what +
+        '</span><span class="ago">' + (ago < 60 ? ago + ' s ago' : Math.round(ago / 60) + ' min ago') + '</span></li>';
+    }).join('');
+  }
+
+  function setManual(m) {
+    manual = m == null ? null : Math.max(21, Math.min(108, m));
+    if (eng) { eng.setManual(manual); eng.reanalyze(); render(true); } else $('note').textContent = manual != null ? D.noteName(manual) : '—';
+    $('mode').textContent = manual != null ? 'Locked · tap for auto' : 'Auto-detect';
+    $('mode').classList.toggle('locked', manual != null);
+  }
+  const base = () => manual != null ? manual : (st && st.midi != null ? st.midi : 60);
+  $('down').addEventListener('click', () => setManual(base() - 1));
+  $('up').addEventListener('click', () => setManual(base() + 1));
+  $('mode').addEventListener('click', () => setManual(manual != null ? null : (st && st.midi != null ? st.midi : null)));
+  $('mic').addEventListener('click', start);
+
+  function loop(t) {
+    if (eng) {
+      const lv = eng.level;
+      $('lvl').style.width = Math.max(0, Math.min(100, (lv + 70) / 70 * 100)) + '%';
+      $('lvl').style.background = lv > -6 ? css('--beat') : css('--clean');
+      if (t - last > 250) { last = t; render(); }
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+  window.addEventListener('resize', () => render(true));
+}
+</script>
+</body>
+</html>
