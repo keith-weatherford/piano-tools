@@ -4,116 +4,247 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#17130f">
-<title>Unison Beat Viewer</title>
+<title>Piano Tuner</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
 /* VOICE: a quiet bench instrument, read at arm's length while one hand holds the lever
-   IDEA: an oscilloscope on the music shelf: the beat is a wave you watch flatten out
-   PICTURE: one large verdict panel, then a trace per partial and a close-up of the peak
-   COLOUR and TYPE: ivory and ebony from the keys; felt green = clean, brass = close, brick = beating
-   LAYOUT: one phone column, verdict first, controls big enough for a thumb */
+   IDEA: a strobe tuner on the music shelf: stripes drift until the string is right, then stand still
+   PICTURE: the Tune screen is the picture: key, big cents, strobe, gauge, then the keyboard progress strip
+   COLOUR and TYPE: ivory and ebony from the keys; felt green = in tune, brass = close, brick = off
+   LAYOUT: one phone column with a bottom tab bar; controls sized for a thumb */
 :root{color-scheme:light dark;
   --bg:light-dark(#f5f0e5,#17130f);--card:light-dark(#fffdf7,#221d17);--ink:light-dark(#1d1914,#efe8da);
   --soft:light-dark(#6b6255,#a89e8e);--line:light-dark(#e2d9c8,#3a3229);
   --clean:light-dark(#2e6a4c,#79c79a);--close:light-dark(#9a6c17,#e2b458);--beat:light-dark(#a83e27,#ec7e63);--idle:light-dark(#6b6255,#a89e8e)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
-main{max-width:560px;margin:0 auto;padding:0 14px 40px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent;padding-bottom:84px}
+main{max-width:560px;margin:0 auto;padding:0 14px 24px}
 .top{display:flex;align-items:center;gap:12px;max-width:560px;margin:0 auto;padding:14px 14px 10px}
 h1{font-size:22px;line-height:1.1;margin:0;flex:1;letter-spacing:-.01em}
 h2{font-size:14px;font-weight:600;color:var(--soft);margin:0 0 6px}
-button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 16px;cursor:pointer}
-button:focus-visible{outline:3px solid var(--close);outline-offset:2px}
-#mic{background:var(--ink);color:var(--bg);border:0;font-weight:600}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 10px}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 16px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--close);outline-offset:2px}
+button.primary{background:var(--ink);color:var(--bg);border:0;font-weight:600}
+button:disabled{opacity:.45}
 #mic.on{background:var(--card);color:var(--ink);border:1px solid var(--line)}
 .meter{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:0 0 12px}
 .meter i{display:block;height:100%;width:0;background:var(--clean);transition:width .08s linear}
+.msg{background:color-mix(in srgb,var(--beat) 14%,var(--card));border:1px solid var(--beat);border-radius:12px;padding:10px 12px;margin-bottom:12px}
+.msg:empty{display:none}
+.note-banner{background:color-mix(in srgb,var(--close) 14%,var(--card));border:1px solid color-mix(in srgb,var(--close) 60%,transparent);border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:15px}
+.note-banner:empty{display:none}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+.hint{font-size:13px;color:var(--soft);margin:6px 0 0}
+.row2{display:flex;gap:10px;flex-wrap:wrap}.row2>button{flex:1 1 140px}
+[hidden]{display:none!important}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:6px max(8px,env(safe-area-inset-left)) calc(6px + env(safe-area-inset-bottom));z-index:5}
+nav.tabs a{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:10px;color:var(--soft);text-decoration:none;font-weight:600;font-size:15px}
+nav.tabs a[aria-current=page]{color:var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent)}
+/* key selector */
 .key{display:grid;grid-template-columns:64px minmax(0,1fr) 64px;gap:10px;align-items:center;margin-bottom:12px}
 .key>button{font-size:28px;height:64px;padding:0}
 .note{text-align:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 8px}
-#note{display:block;font-size:40px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
-#mode{min-height:32px;font-size:13px;padding:0 12px;margin-top:4px;color:var(--soft)}
-#mode.locked{color:var(--ink);border-color:var(--ink)}
+.big{display:block;font-size:40px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.sub{font-size:13px;color:var(--soft);line-height:1.35}
+/* tune screen */
+.dial{--c:var(--idle);border-radius:18px;padding:16px 16px 14px;margin-bottom:12px;background:color-mix(in srgb,var(--c) 12%,var(--card));border:2px solid color-mix(in srgb,var(--c) 55%,transparent)}
+.dial[data-s=ok]{--c:var(--clean)}.dial[data-s=close]{--c:var(--close)}.dial[data-s=off]{--c:var(--beat)}
+#cents{font-size:64px;font-weight:700;line-height:1;color:var(--c);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#cents small{font-size:24px;font-weight:600;margin-left:4px}
+#dir{font-size:17px;font-weight:600;margin-top:6px;min-height:26px}
+#strobe{width:100%;height:46px;display:block;border-radius:10px;margin-top:12px;background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.gauge{position:relative;height:40px;margin-top:10px}
+.gauge .track{position:absolute;left:0;right:0;top:12px;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--beat),var(--close) 35%,var(--clean) 47%,var(--clean) 53%,var(--close) 65%,var(--beat))}
+.gauge .tick{position:absolute;top:22px;font-size:11px;color:var(--soft);transform:translateX(-50%)}
+.gauge .needle{position:absolute;top:2px;width:4px;height:26px;margin-left:-2px;border-radius:2px;background:var(--ink);transition:left .12s ease-out}
+#next{width:100%;margin-top:12px;min-height:52px;font-size:17px}
+#heard{margin-bottom:12px}
+.kb{display:flex;height:40px;gap:1px;margin-top:6px}
+.kb i{flex:1;border-radius:2px;background:var(--line);cursor:pointer}
+.kb i.blk{background:color-mix(in srgb,var(--ink) 30%,var(--line))}
+.kb i.done{background:var(--clean)}.kb i.blk.done{background:color-mix(in srgb,var(--clean) 70%,#000)}
+.kb i.cur{outline:2px solid var(--ink);outline-offset:1px}
+.legend{display:flex;justify-content:space-between;font-size:11px;color:var(--soft);margin-top:4px}
+/* unison */
 .verdict{--c:var(--idle);border-radius:18px;padding:18px 18px 16px;margin-bottom:14px;background:color-mix(in srgb,var(--c) 14%,var(--card));border:2px solid color-mix(in srgb,var(--c) 55%,transparent)}
 .verdict[data-s=clean]{--c:var(--clean)}.verdict[data-s=close]{--c:var(--close)}.verdict[data-s=beating]{--c:var(--beat)}
 #word{font-size:46px;font-weight:700;line-height:1.05;color:var(--c);letter-spacing:-.02em}
 #detail{font-size:17px;margin-top:6px;font-variant-numeric:tabular-nums}
 #trend{font-size:16px;margin-top:10px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--c) 35%,transparent);font-weight:600}
 #trend:empty{display:none}
-section.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 12px 10px;margin-bottom:12px}
-.row{display:grid;grid-template-columns:88px minmax(0,1fr);gap:8px;align-items:center;padding:4px 0}
-.row+.row{border-top:1px solid var(--line)}
+.urow{display:grid;grid-template-columns:88px minmax(0,1fr);gap:8px;align-items:center;padding:4px 0}
+.urow+.urow{border-top:1px solid var(--line)}
 .lab{font-size:13px;line-height:1.3;color:var(--soft)}.lab b{display:block;color:var(--ink);font-size:14px}
-.row canvas,.fig canvas{width:100%;height:64px;display:block}
-.fig canvas{height:120px}
-.hint{font-size:13px;color:var(--soft);margin:6px 0 0}
+.urow canvas{width:100%;height:64px;display:block}
+.fig canvas{width:100%;height:120px;display:block}
 #hist{list-style:none;margin:0;padding:0}
 #hist li{display:flex;gap:10px;align-items:baseline;padding:6px 0;font-variant-numeric:tabular-nums}
 #hist li+li{border-top:1px solid var(--line)}
 #hist .dot{width:10px;height:10px;border-radius:50%;flex:none;align-self:center}
 #hist .ago{margin-left:auto;color:var(--soft);font-size:13px;white-space:nowrap}
 #hist:empty::after{content:"No strikes on this key yet.";color:var(--soft);font-size:14px}
-.msg{background:color-mix(in srgb,var(--beat) 14%,var(--card));border:1px solid var(--beat);border-radius:12px;padding:10px 12px;margin-bottom:12px}
-.msg:empty{display:none}
-details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px}
+/* measure */
+#mkey{font-size:72px;font-weight:700;line-height:1;text-align:center;margin:8px 0}
+.prog{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:10px 0}
+.prog i{display:block;height:100%;background:var(--clean);width:0}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}
+th{color:var(--soft);font-weight:600;font-size:13px}
+/* curve */
+.chart{width:100%;height:230px;display:block}
+.chart.small{height:150px}
+label.ctl{display:block;margin:12px 0 4px;font-weight:600}
+input[type=range]{width:100%;height:44px;accent-color:var(--ink)}
+input[type=number]{width:120px;min-height:44px;font-size:16px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--soft)}
+.toggle{display:flex;align-items:center;gap:10px;min-height:44px;margin-top:8px}
+.toggle input{width:22px;height:22px;accent-color:var(--ink)}
+details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px;margin-bottom:12px}
 summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
-details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}details p{margin:0 0 12px}
-@media (prefers-reduced-motion:reduce){.meter i{transition:none}}
+details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
+@media (prefers-reduced-motion:reduce){.meter i,.gauge .needle{transition:none}}
 </style>
 </head>
 <body>
 <header class="top">
-  <h1>Unison beat viewer</h1>
-  <button id="mic" type="button">Start listening</button>
+  <h1>Piano tuner</h1>
+  <button id="mic" class="primary" type="button">Start listening</button>
 </header>
 <main>
   <div class="meter" aria-hidden="true"><i id="lvl"></i></div>
   <div class="msg" id="msg" role="alert"></div>
 
-  <div class="key">
-    <button id="down" type="button" aria-label="One key lower">−</button>
-    <div class="note"><span id="note">—</span><button id="mode" type="button">Auto-detect</button></div>
-    <button id="up" type="button" aria-label="One key higher">+</button>
-  </div>
-
-  <section class="verdict" id="verdict" data-s="idle" aria-live="polite">
-    <div id="word">Ready</div>
-    <div id="detail">Tap Start listening, then strike a key and hold it down. Tap Stop when you're done.</div>
-    <div id="trend"></div>
+  <!-- ================= TUNE ================= -->
+  <section id="v-tune">
+    <div class="note-banner" id="tbanner"></div>
+    <div class="key">
+      <button id="tprev" type="button" aria-label="Previous key">‹</button>
+      <div class="note"><span class="big" id="tkey">A4</span><span class="sub" id="tsec">Middle · 1 of 32</span></div>
+      <button id="tnext" type="button" aria-label="Next key">›</button>
+    </div>
+    <button id="heard" type="button" hidden></button>
+    <div class="dial" id="dial" data-s="idle" aria-live="polite">
+      <div id="cents">—</div>
+      <div id="dir">Tap Start listening, then strike the key.</div>
+      <canvas id="strobe" aria-hidden="true"></canvas>
+      <div class="gauge" aria-hidden="true">
+        <div class="track"></div>
+        <div class="needle" id="needle" style="left:50%"></div>
+      </div>
+      <div class="sub" id="tinfo"></div>
+    </div>
+    <div class="row2">
+      <button id="tuni" type="button">Check unison</button>
+      <button id="next" class="primary" type="button">Next key ›</button>
+    </div>
+    <div class="box" style="margin-top:12px">
+      <h2 id="kbt">Progress</h2>
+      <div class="kb" id="kb"></div>
+      <div class="legend"><span>A0</span><span>C4</span><span>C8</span></div>
+    </div>
+    <details>
+      <summary>How to tune with it</summary>
+      <ol>
+        <li>Work in the order shown: the middle section first with the felt strip in (center strings only), then the treble and bass.</li>
+        <li>Mute so one string sounds. Strike firmly and keep the key down.</li>
+        <li>Turn the pin until the stripes stop moving and the number sits at 0.0. Set the pin, strike hard a few times, and check it again.</li>
+        <li>When it shows "Holding", tap Next key. Use Check unison to bring the other strings to the one you tuned.</li>
+        <li>If the number reads "≈", the string is far off: get it within a few cents and the fine reading takes over.</li>
+      </ol>
+    </details>
   </section>
 
-  <section class="box">
-    <h2>Loudness swing on each partial, with the fade removed</h2>
-    <div id="rows"><p class="hint">A steady wave here is the beat. Flat means the two strings agree.</p></div>
+  <!-- ================= UNISON ================= -->
+  <section id="v-unison" hidden>
+    <div class="key">
+      <button id="down" type="button" aria-label="One key lower">−</button>
+      <div class="note"><span class="big" id="note">—</span><button id="mode" type="button" style="min-height:32px;font-size:13px;padding:0 12px;margin-top:4px">Auto-detect</button></div>
+      <button id="up" type="button" aria-label="One key higher">+</button>
+    </div>
+    <section class="verdict" id="verdict" data-s="idle" aria-live="polite">
+      <div id="word">Ready</div>
+      <div id="detail">Mute so two strings of the note sound, strike, and hold the key down.</div>
+      <div id="trend"></div>
+    </section>
+    <div class="box"><h2>Loudness swing on each partial, with the fade removed</h2>
+      <div id="rows"><p class="hint">A steady wave here is the beat. Flat means the two strings agree.</p></div></div>
+    <div class="box"><h2 id="zt">Close-up of the partial</h2>
+      <div class="fig"><canvas id="zc"></canvas></div>
+      <p class="hint">One sharp peak: strings together. Two peaks or a broad hump: strings apart.</p></div>
+    <div class="box"><h2 id="ht">Strikes on this key</h2><ol id="hist"></ol></div>
   </section>
 
-  <section class="box">
-    <h2 id="zt">Close-up of the partial</h2>
-    <div class="fig"><canvas id="zc"></canvas></div>
-    <p class="hint">One sharp peak: strings together. Two peaks or a broad hump: strings apart.</p>
+  <!-- ================= MEASURE ================= -->
+  <section id="v-measure" hidden>
+    <div class="box" id="mstart">
+      <h3>Measure your piano</h3>
+      <p>The app listens to a few keys to learn how stiff this piano's strings are, then works out its own tuning curve. Leave the mutes out; strike each key firmly and hold it for about two seconds.</p>
+      <div class="row2">
+        <button class="primary" id="mquick" type="button">Quick sample · 10 keys</button>
+        <button id="mfull" type="button">All 88 keys</button>
+      </div>
+      <p class="hint" id="mlast"></p>
+    </div>
+    <div class="box" id="mrun" hidden>
+      <h2 id="mstep">Key 1 of 10</h2>
+      <div id="mkey">C1</div>
+      <p style="text-align:center" id="mprompt">Strike this key and hold it for about two seconds.</p>
+      <div class="prog"><i id="mbar"></i></div>
+      <p id="mres" class="sub" style="text-align:center;min-height:21px"></p>
+      <div class="row2" id="mmis" hidden>
+        <button id="mretry" type="button">Strike again</button>
+        <button id="muse" type="button">Use it anyway</button>
+      </div>
+      <div class="row2" style="margin-top:8px">
+        <button id="mskip" type="button">Skip key</button>
+        <button id="mback" type="button">Redo previous</button>
+        <button id="mdone" class="primary" type="button">Finish</button>
+      </div>
+    </div>
+    <div class="box" id="mtable" hidden>
+      <h2>Measured keys</h2>
+      <table><thead><tr><th>Key</th><th>Now vs equal temp.</th><th>Stiffness (B)</th><th>Reading</th></tr></thead><tbody id="mrows"></tbody></table>
+    </div>
   </section>
 
-  <section class="box">
-    <h2 id="ht">Strikes on this key</h2>
-    <ol id="hist"></ol>
+  <!-- ================= CURVE ================= -->
+  <section id="v-curve" hidden>
+    <div class="box">
+      <h2 id="ctitle">Tuning curve</h2>
+      <canvas class="chart" id="cc"></canvas>
+      <p class="hint" id="ccap">Line: where each key will be tuned, in cents from textbook equal temperament. Dots: where the measured keys are now.</p>
+    </div>
+    <div class="box">
+      <label class="ctl" for="stretch">Stretch <span id="sval" class="sub"></span></label>
+      <input type="range" id="stretch" min="-1" max="1" step="0.1" value="0">
+      <div class="ends"><span>Calmer (narrower octaves)</span><span>Brighter (wider)</span></div>
+      <label class="ctl" for="a4">A4 reference (Hz)</label>
+      <input type="number" id="a4" min="415" max="466" step="0.5" value="440">
+      <label class="toggle"><input type="checkbox" id="raise"> <span id="raisel">Pitch raise: aim slightly high so the piano settles at pitch</span></label>
+      <p class="hint" id="raiseh"></p>
+    </div>
+    <div class="box">
+      <h2>String stiffness across the keyboard</h2>
+      <canvas class="chart small" id="bc"></canvas>
+      <p class="hint">Inharmonicity (B), log scale. Line: the model used for the curve. Dots: measured keys.</p>
+    </div>
+    <div class="row2">
+      <button id="resetp" type="button">Clear tuning progress</button>
+      <button id="resetm" type="button">Forget measurements</button>
+    </div>
   </section>
-
-  <details>
-    <summary>How to use it</summary>
-    <ol>
-      <li>Get each string close with PianoMeter first. This page is for the last few cents.</li>
-      <li>Mute so exactly two strings of the note sound: the center string and the one you're adjusting.</li>
-      <li>Set the phone on the music shelf, close to the strings. The screen stays on while listening.</li>
-      <li>Strike firmly and <b>hold the key down</b> for 3–5 seconds. Letting go drops the damper and cuts the reading short.</li>
-      <li>Turn the pin a hair and strike again. "Better than last strike" means keep going the same way in smaller steps; "Worse" means go back the other way.</li>
-      <li>When it says Clean, pull the mute and move on.</li>
-    </ol>
-    <p>The key is detected for you. If it shows the wrong key, tap − or + to lock the right one; tap the lock button again to go back to auto-detect.</p>
-    <p>If one string wavers on its own (a "false beat"), it will never read clean. Mute the other string and strike: if it still wavers, get the unison as calm as you can and move on.</p>
-  </details>
 </main>
+<nav class="tabs">
+  <a href="#tune" data-v="tune">Tune</a>
+  <a href="#unison" data-v="unison">Unison</a>
+  <a href="#measure" data-v="measure">Measure</a>
+  <a href="#curve" data-v="curve">Curve</a>
+</nav>
 <script>// Unison beat analysis engine. Pure JS, no DOM, so it can be tested in Node.
 // Signal path per partial: complex heterodyne at the partial frequency ->
 // 4th-order Butterworth low-pass -> decimate to ~200 Hz -> envelope.
@@ -519,18 +650,396 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.UnisonDSP = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
+<script>// Piano tuning engine: inharmonicity measurement, keyboard model, stretch curve, and a
+// phase-based tuning meter. Pure JS, no DOM. Depends on dsp.js (UnisonDSP).
+(function (root) {
+  'use strict';
+  const U = root.UnisonDSP || (typeof require !== 'undefined' ? require('./dsp.js') : null);
+  const { fft, noteFreq, noteName } = U;
+  const LO = 21, HI = 108;
+  const et = (m, a4) => a4 * Math.pow(2, (m - 69) / 12);
+  const cents = (a, b) => 1200 * Math.log2(a / b);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // frequency of partial n for a string with "ideal" fundamental f and inharmonicity B
+  const partial = (f, B, n) => n * f * Math.sqrt(1 + B * n * n);
+
+  // ---------- High-resolution spectrum ----------
+  function spectrum(x, fs, N) {
+    const re = new Float64Array(N), im = new Float64Array(N), L = Math.min(x.length, N);
+    for (let i = 0; i < L; i++) re[i] = x[i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (L - 1)));
+    fft(re, im);
+    const mag = new Float64Array(N / 2);
+    for (let k = 0; k < N / 2; k++) mag[k] = Math.hypot(re[k], im[k]);
+    return { mag, df: fs / N };
+  }
+  // largest interior peak in [lo, hi] Hz, with log-parabolic interpolation
+  function peak(sp, lo, hi) {
+    const { mag, df } = sp;
+    const a = Math.max(2, Math.floor(lo / df)), b = Math.min(mag.length - 3, Math.ceil(hi / df));
+    let k = -1, m = 0;
+    for (let i = a; i <= b; i++) if (mag[i] > m && mag[i] >= mag[i - 1] && mag[i] >= mag[i + 1]) { m = mag[i]; k = i; }
+    if (k < 0) return null;
+    const y0 = Math.log(mag[k - 1] + 1e-12), y1 = Math.log(mag[k] + 1e-12), y2 = Math.log(mag[k + 1] + 1e-12);
+    const d = y0 - 2 * y1 + y2, o = d < 0 ? clamp(0.5 * (y0 - y2) / d, -0.5, 0.5) : 0;
+    return { freq: (k + o) * df, mag: m, edge: k === a || k === b };
+  }
+
+  // ---------- Default inharmonicity model for an upright ----------
+  // log10 B = c0 + c1*(m-60) + c2*max(0, mb-m): rises through the treble, and again in the wound bass.
+  const DEFAULT_MODEL = { c0: Math.log10(0.0008), c1: Math.log10(2) / 9.5, c2: Math.log10(2) / 7, mb: 40, fitted: false };
+  const modelB = (M, m) => Math.pow(10, M.c0 + M.c1 * (m - 60) + M.c2 * Math.max(0, M.mb - m));
+
+  // ---------- Measure one struck key ----------
+  // x: ~1.4 s of audio starting ~60 ms after the strike. Returns the string's ideal fundamental f,
+  // inharmonicity B, and how far the key currently sits from equal temperament.
+  function measureNote(x, fs, midi, a4 = 440, model = DEFAULT_MODEL) {
+    const N = 131072, sp = spectrum(x, fs, N);
+    const f0n = et(midi, a4);
+    let mx = 0;
+    for (let k = Math.ceil(20 / sp.df); k < Math.min(sp.mag.length, 9000 / sp.df); k++) mx = Math.max(mx, sp.mag[k]);
+    if (!(mx > 0)) return null;
+    const floor = mx * Math.pow(10, -48 / 20);
+    const K = clamp(Math.floor(7000 / f0n), 2, 18);
+    let f = f0n, B = modelB(model, midi);
+    // Locate the strongest of the first few partials over a wide (+-60 cent) window to fix the
+    // piano's actual pitch, then follow the series with narrowing windows.
+    let used = [];
+    for (let pass = 0; pass < 4; pass++) {
+      used = [];
+      const nmax = pass === 0 ? Math.min(K, 6) : K;
+      for (let n = 1; n <= nmax; n++) {
+        const pr = partial(f, B, n);
+        if (pr > 8500) break;
+        const w = pass === 0 ? 0.035 : pass === 1 ? 0.012 : 0.005;
+        const pk = peak(sp, pr * (1 - w), pr * (1 + w));
+        if (pk && !pk.edge && pk.mag > floor) used.push({ n, f: pk.freq, a: pk.mag });
+      }
+      if (!used.length) return null;
+      if (pass === 0) {
+        // the strongest partial alone sets the pitch scale
+        const s = used.reduce((p, q) => (q.a > p.a ? q : p));
+        f = s.f / (s.n * Math.sqrt(1 + B * s.n * s.n));
+        continue;
+      }
+      // weighted fit of f_n^2/n^2 = f^2 + f^2*B*n^2
+      if (used.length >= 3) {
+        let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+        for (const u of used) {
+          const X = u.n * u.n, Y = (u.f * u.f) / X, W = Math.sqrt(u.a);
+          sw += W; sx += W * X; sy += W * Y; sxx += W * X * X; sxy += W * X * Y;
+        }
+        const den = sw * sxx - sx * sx;
+        if (den > 0) {
+          const b = (sw * sxy - sx * sy) / den, a = (sy - b * sx) / sw;
+          if (a > 0) { f = Math.sqrt(a); B = clamp(b / a, 1e-6, 0.2); }
+        }
+      } else {
+        const s = used.reduce((p, q) => (q.a > p.a ? q : p));
+        f = s.f / (s.n * Math.sqrt(1 + B * s.n * s.n));
+      }
+    }
+    // quality: scatter of the partials around the fitted series, in cents
+    let rs = 0;
+    for (const u of used) rs += cents(u.f, partial(f, B, u.n)) ** 2;
+    const rms = Math.sqrt(rs / used.length);
+    const p1 = partial(f, B, 1);
+    return {
+      midi, f, B, nPartials: used.length, rms,
+      reliableB: used.length >= (midi >= 90 ? 3 : 4) && rms < 3,
+      pitchCents: cents(p1, et(midi, a4))
+    };
+  }
+
+  // ---------- Fit the keyboard model to measured keys ----------
+  function fitModel(samples) {
+    const good = samples.filter(s => s && s.reliableB && s.B > 0);
+    if (good.length < 2) {
+      if (good.length === 1) { // keep the default shape, shift it to the one reading
+        const s = good[0], M = Object.assign({}, DEFAULT_MODEL);
+        M.c0 += Math.log10(s.B) - Math.log10(modelB(M, s.midi)); M.fitted = true; return M;
+      }
+      return Object.assign({}, DEFAULT_MODEL);
+    }
+    let best = null;
+    for (let mb = 28; mb <= 52; mb++) {
+      const bassN = good.filter(s => s.midi < mb).length;
+      // with no bass readings below the break, keep the default bass rise
+      const fixC2 = bassN < 2;
+      const rows = good.map(s => ({ y: Math.log10(s.B), x1: s.midi - 60, x2: Math.max(0, mb - s.midi), w: Math.min(4, s.nPartials) / Math.max(0.3, s.rms) }));
+      let c;
+      if (fixC2) {
+        const c2 = DEFAULT_MODEL.c2;
+        c = linfit(rows.map(r => ({ y: r.y - c2 * r.x2, xs: [1, r.x1], w: r.w })));
+        if (!c) continue; c = [c[0], c[1], c2];
+      } else {
+        c = linfit(rows.map(r => ({ y: r.y, xs: [1, r.x1, r.x2], w: r.w })));
+        if (!c) continue;
+      }
+      // keep the shape physical
+      c[1] = clamp(c[1], 0.008, 0.06); c[2] = clamp(c[2], 0, 0.12);
+      let err = 0, sw = 0;
+      for (const r of rows) { const e = r.y - (c[0] + c[1] * r.x1 + c[2] * r.x2); err += r.w * e * e; sw += r.w; }
+      // re-centre c0 after clamping
+      let off = 0; for (const r of rows) off += r.w * (r.y - (c[0] + c[1] * r.x1 + c[2] * r.x2)); c[0] += off / sw;
+      if (!best || err < best.err) best = { err, c, mb };
+    }
+    if (!best) return Object.assign({}, DEFAULT_MODEL);
+    return { c0: best.c[0], c1: best.c[1], c2: best.c[2], mb: best.mb, fitted: true, rmsLog: Math.sqrt(best.err / good.length) };
+  }
+  function linfit(rows) { // weighted least squares, rows: {y, xs[], w}
+    const p = rows[0].xs.length, A = [], b = new Array(p).fill(0);
+    for (let i = 0; i < p; i++) A.push(new Array(p).fill(0));
+    for (const r of rows) for (let i = 0; i < p; i++) { b[i] += r.w * r.xs[i] * r.y; for (let j = 0; j < p; j++) A[i][j] += r.w * r.xs[i] * r.xs[j]; }
+    const M = A.map((row, i) => row.concat([b[i]]));
+    for (let i = 0; i < p; i++) {
+      let q = i; for (let j = i + 1; j < p; j++) if (Math.abs(M[j][i]) > Math.abs(M[q][i])) q = j;
+      [M[i], M[q]] = [M[q], M[i]];
+      if (Math.abs(M[i][i]) < 1e-12) return null;
+      for (let j = 0; j < p; j++) if (j !== i) { const g = M[j][i] / M[i][i]; for (let k = i; k <= p; k++) M[j][k] -= g * M[i][k]; }
+    }
+    return M.map((row, i) => row[p] / row[i]);
+  }
+
+  // ---------- Tuning curve ----------
+  // Octave type by the lower note of each octave: which partials of the two notes are made to agree.
+  // k=1 is 2:1 (upper fundamental = lower 2nd partial), k=2 is 4:2, k=3 is 6:3, k=4 is 8:4.
+  const K_POINTS = [[21, 4], [30, 3], [42, 2], [54, 1.5], [62, 1], [108, 1]];
+  function octaveType(L, stretch) {
+    let k = K_POINTS[K_POINTS.length - 1][1];
+    for (let i = 0; i < K_POINTS.length - 1; i++) {
+      const [a, ka] = K_POINTS[i], [b, kb] = K_POINTS[i + 1];
+      if (L <= a) { k = ka; break; }
+      if (L <= b) { k = ka + (kb - ka) * (L - a) / (b - a); break; }
+    }
+    // the slider moves every octave toward wider (higher partials) or narrower matches
+    return clamp(k * Math.pow(2, 0.4 * stretch), 0.5, 6);
+  }
+  // Solve one note of an octave pair so partial 2k of the lower note meets partial k of the upper.
+  // Non-integer k interpolates (in log frequency) between the neighbouring whole-number matches;
+  // k below 1 blends toward a pure 2:1 of fundamentals.
+  function solveOctave(known, Bk, Bu, k, knownIsLower) {
+    const one = kk => {
+      if (kk === 0) { // fundamentals exactly 2:1
+        return knownIsLower ? 2 * partial(known, Bk, 1) / Math.sqrt(1 + Bu) : partial(known, Bk, 1) / 2 / Math.sqrt(1 + Bu);
+      }
+      return knownIsLower ? partial(known, Bk, 2 * kk) / (kk * Math.sqrt(1 + Bu * kk * kk))
+        : partial(known, Bk, kk) / (2 * kk * Math.sqrt(1 + Bu * 4 * kk * kk));
+    };
+    const lo = Math.floor(k), hi = Math.ceil(k), t = k - lo;
+    if (lo === hi) return one(lo);
+    return Math.exp((1 - t) * Math.log(one(lo)) + t * Math.log(one(hi)));
+  }
+  // Returns, for every key, its ideal fundamental f, the B used, and the target in cents from ET.
+  function computeCurve(opts) {
+    const a4 = opts.a4 || 440, stretch = opts.stretch || 0, model = opts.model || DEFAULT_MODEL;
+    const raise = opts.raise || 0; // pitch-raise overshoot in cents, added to every target
+    const B = {}, f = {};
+    for (let m = LO; m <= HI; m++) B[m] = modelB(model, m);
+    f[69] = a4 / Math.sqrt(1 + B[69]);
+    f[57] = solveOctave(f[69], B[69], B[57], octaveType(57, stretch), false);
+    // the temperament octave A3-A4 divided into 12 equal steps (by fundamental pitch)
+    const p57 = partial(f[57], B[57], 1), p69 = partial(f[69], B[69], 1);
+    for (let m = 58; m < 69; m++) f[m] = p57 * Math.pow(p69 / p57, (m - 57) / 12) / Math.sqrt(1 + B[m]);
+    for (let m = 70; m <= HI; m++) f[m] = solveOctave(f[m - 12], B[m - 12], B[m], octaveType(m - 12, stretch), true);
+    for (let m = 56; m >= LO; m--) f[m] = solveOctave(f[m + 12], B[m + 12], B[m], octaveType(m, stretch), false);
+    const keys = [];
+    for (let m = LO; m <= HI; m++) {
+      const c = cents(partial(f[m], B[m], 1), et(m, a4)) + raise;
+      const fr = f[m] * Math.pow(2, raise / 1200);
+      keys.push({ midi: m, f: fr, B: B[m], cents: c, n: listenPartial(m) });
+    }
+    return { a4, stretch, raise, keys, byMidi: m => keys[m - LO] };
+  }
+
+  // Which partial the meter listens to: the bass fundamental is weak and the ear judges bass pitch
+  // from its upper partials; mid and treble use the fundamental.
+  function listenPartial(m) {
+    if (m <= 35) return 4;   // A0-B1
+    if (m <= 47) return 2;   // C2-B2
+    return 1;
+  }
+
+  // Order of work: middle section (strip in) from A4 up to C6 then down to F3, then treble, then bass.
+  function tuningOrder() {
+    const seq = [];
+    for (let m = 69; m <= 84; m++) seq.push({ midi: m, section: 'Middle' });
+    for (let m = 68; m >= 53; m--) seq.push({ midi: m, section: 'Middle' });
+    for (let m = 85; m <= HI; m++) seq.push({ midi: m, section: 'Treble' });
+    for (let m = 52; m >= LO; m--) seq.push({ midi: m, section: 'Bass' });
+    return seq;
+  }
+  const QUICK_KEYS = [24, 36, 41, 45, 48, 60, 69, 72, 84, 96]; // C1 C2 F2 A2 C3 C4 A4 C5 C6 C7
+
+  // Overshoot for a pitch raise: about a quarter of how flat the piano is, once it's more than 8 cents flat.
+  function suggestRaise(samples) {
+    const p = samples.filter(s => s && isFinite(s.pitchCents)).map(s => s.pitchCents);
+    if (p.length < 3) return { avg: null, raise: 0 };
+    p.sort((a, b) => a - b);
+    const avg = p[p.length >> 1];
+    return { avg, raise: avg < -8 ? Math.round(clamp(-0.25 * avg, 0, 10) * 10) / 10 : 0 };
+  }
+
+  // ---------- Tuning meter ----------
+  // Mixes the expected partial down to 0 Hz. The phase of that signal drifts at exactly the
+  // frequency error, so a least-squares slope over half a second measures it to a small fraction
+  // of a cent. A coarse FFT reading covers notes that are well off, before the fine reading locks on.
+  class Meter {
+    constructor(fs) {
+      this.fs = fs; this.buf = new Float32Array(16384); this.pos = 0; this.ch = null;
+      this.noise = 1e-7; this.lvl = -120;
+    }
+    setTarget(fPartial, n, f0) {
+      this.fp = fPartial; this.n = n;
+      const cutoff = clamp(0.2 * f0, 6, 25);
+      this.ch = new U.Channel(this.fs, n, fPartial, cutoff, Math.max(1, Math.round(this.fs / 400)));
+      this.cutoff = cutoff; this.hold = null; this.stableSince = null;
+    }
+    push(x) {
+      const B = this.buf, L = B.length;
+      let e = 0;
+      for (let i = 0; i < x.length; i++) { B[(this.pos + i) % L] = x[i]; e += x[i] * x[i]; }
+      this.pos += x.length;
+      this.lvl = 10 * Math.log10(e / x.length + 1e-14);
+      if (this.ch) {
+        this.ch.process(x, 0, x.length);
+        const cap = Math.round(this.ch.fd * 3); // keep 3 s of mixed-down signal
+        if (this.ch.re.length > cap * 2) { this.ch.re.splice(0, this.ch.re.length - cap); this.ch.im.splice(0, this.ch.im.length - cap); }
+      }
+    }
+    coarse() { // FFT peak within +-80 cents of the target partial
+      const N = 16384, L = this.buf.length, x = new Float32Array(L);
+      for (let i = 0; i < L; i++) x[i] = this.buf[(this.pos + i) % L];
+      const sp = spectrum(x, this.fs, N * 2);
+      const pk = peak(sp, this.fp * Math.pow(2, -80 / 1200), this.fp * Math.pow(2, 80 / 1200));
+      if (!pk) return null;
+      // noise level in the same band, for a presence check
+      const a = Math.floor(this.fp * 0.9 / sp.df), b = Math.ceil(this.fp * 1.1 / sp.df), v = [];
+      for (let k = a; k <= b; k++) v.push(sp.mag[k]);
+      v.sort((p, q) => p - q);
+      const snr = pk.mag / (v[v.length >> 1] + 1e-12);
+      return { cents: cents(pk.freq, this.fp), snr };
+    }
+    fine(win = 0.5) { // phase slope of the mixed-down partial
+      const ch = this.ch; if (!ch) return null;
+      const n = Math.round(win * ch.fd), L = ch.re.length;
+      if (L < n + Math.round(0.05 * ch.fd)) return null;
+      let sw = 0, st = 0, sp = 0, stt = 0, stp = 0, prev = null, acc = 0, mags = [];
+      for (let i = L - n; i < L; i++) mags.push(Math.hypot(ch.re[i], ch.im[i]));
+      const mmax = Math.max(...mags);
+      if (!(mmax > 0)) return null;
+      for (let j = 0; j < n; j++) {
+        const i = L - n + j, ph = Math.atan2(ch.im[i], ch.re[i]);
+        if (prev !== null) { let d = ph - prev; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; acc += d; }
+        prev = ph;
+        const t = j / ch.fd, w = (mags[j] / mmax) ** 2;
+        sw += w; st += w * t; sp += w * acc; stt += w * t * t; stp += w * t * acc;
+      }
+      const den = sw * stt - st * st;
+      if (den <= 0) return null;
+      const slope = (sw * stp - st * sp) / den; // rad/s
+      const icpt = (sp - slope * st) / sw;
+      // residual scatter of phase (radians) tells whether the reading is trustworthy
+      let res = 0; acc = 0; prev = null;
+      for (let j = 0; j < n; j++) {
+        const i = L - n + j, ph = Math.atan2(ch.im[i], ch.re[i]);
+        if (prev !== null) { let d = ph - prev; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; acc += d; }
+        prev = ph;
+        const w = (mags[j] / mmax) ** 2, e = acc - (icpt + slope * j / ch.fd);
+        res += w * e * e;
+      }
+      const df = slope / (2 * Math.PI);
+      return { cents: cents(this.fp + df, this.fp), phaseRms: Math.sqrt(res / sw), mag: mmax };
+    }
+    // Combined reading for the UI.
+    read() {
+      const c = this.coarse();
+      if (!c || c.snr < 6) { this.stableSince = null; return { present: false }; }
+      let out = { present: true, cents: c.cents, fine: false };
+      if (Math.abs(c.cents) < 25) {
+        const fz = this.fine(0.5);
+        if (fz && fz.phaseRms < 0.6 && Math.abs(fz.cents - c.cents) < 6) out = { present: true, cents: fz.cents, fine: true, jitter: fz.phaseRms };
+      }
+      const now = this.pos / this.fs;
+      if (out.fine && Math.abs(out.cents) <= 0.5) { if (this.stableSince == null) this.stableSince = now; }
+      else this.stableSince = null;
+      out.settled = this.stableSince != null && now - this.stableSince >= 1.2;
+      return out;
+    }
+  }
+
+  const api = { measureNote, fitModel, modelB, DEFAULT_MODEL, computeCurve, octaveType, listenPartial, tuningOrder, QUICK_KEYS, suggestRaise, Meter, partial, et, cents, noteName, noteFreq, LO, HI };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PianoTune = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
 <script>
 {
-  const D = window.UnisonDSP, $ = id => document.getElementById(id);
-  // resolve a theme color (light-dark()) to an rgb() string the canvas understands
+  const D = window.UnisonDSP, T = window.PianoTune, $ = id => document.getElementById(id);
   const probe = document.createElement('i'); probe.style.display = 'none'; document.body.appendChild(probe);
   const css = n => { probe.style.color = 'var(' + n + ')'; return getComputedStyle(probe).color; };
-  let eng = null, ctx = null, wake = null, last = 0, manual = null, st = null, stream = null, live = false;
+  const nm = m => T.noteName(m);
+  const BLACK = new Set([1, 3, 6, 8, 10]);
 
+  // ---------- saved state ----------
+  const KEY = 'pianoTuner.v1';
+  const S = Object.assign({ a4: 440, stretch: 0, raiseOn: false, samples: {}, measured: null, done: {}, step: 0 }, load());
+  function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage unavailable */ } }
+
+  let model = T.DEFAULT_MODEL, curve = null, raise = { avg: null, raise: 0 };
+  function rebuild() {
+    const smp = Object.values(S.samples);
+    model = smp.length ? T.fitModel(smp) : T.DEFAULT_MODEL;
+    raise = T.suggestRaise(smp);
+    curve = T.computeCurve({ a4: S.a4, stretch: S.stretch, model, raise: S.raiseOn ? raise.raise : 0 });
+    if (meter) setMeterKey();
+  }
+
+  // ---------- audio ----------
+  let eng = null, meter = null, ctx = null, stream = null, live = false, wake = null;
   const WORKLET = "class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}" +
     "process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===2048){this.port.postMessage(this.b,[this.b.buffer]);this.b=new Float32Array(2048);this.n=0}}}return true}}" +
     "registerProcessor('cap',Cap)";
-
+  function feed(x) {
+    if (!live) return;
+    eng.push(x);
+    if (view === 'tune') meter.push(x);
+  }
+  async function start() {
+    if (live) return stop();
+    $('msg').textContent = '';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      $('msg').textContent = 'This browser won’t share the microphone with this page. Open it from its https:// address in Chrome.';
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (!eng || eng.fs !== ctx.sampleRate) { eng = new D.Engine(ctx.sampleRate); meter = new T.Meter(ctx.sampleRate); setMeterKey(); }
+      eng.setManual(umanual);
+      const src = ctx.createMediaStreamSource(stream), mute = ctx.createGain();
+      mute.gain.value = 0; mute.connect(ctx.destination);
+      if (ctx.audioWorklet) {
+        await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
+        const node = new AudioWorkletNode(ctx, 'cap', { numberOfInputs: 1, numberOfOutputs: 1 });
+        node.port.onmessage = e => feed(e.data);
+        src.connect(node); node.connect(mute);
+      } else {
+        const sp = ctx.createScriptProcessor(2048, 1, 1);
+        sp.onaudioprocess = e => feed(new Float32Array(e.inputBuffer.getChannelData(0)));
+        src.connect(sp); sp.connect(mute);
+      }
+      await ctx.resume();
+      live = true;
+      $('mic').textContent = 'Stop'; $('mic').classList.add('on');
+      keepAwake();
+    } catch (err) {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      stream = null;
+      $('msg').textContent = err && err.name === 'NotAllowedError'
+        ? 'Microphone permission was blocked. In Chrome, tap the icon left of the address, allow Microphone, then reload.'
+        : 'Couldn’t start the microphone: ' + (err && err.message ? err.message : err);
+    }
+  }
   async function stop() {
     live = false;
     try { if (stream) stream.getTracks().forEach(t => t.stop()); } catch (e) { /* already stopped */ }
@@ -540,59 +1049,115 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
     if (eng) eng.finish();
     $('mic').textContent = 'Start listening'; $('mic').classList.remove('on');
     $('lvl').style.width = '0%';
-    render(true);
   }
-  async function start() {
-    if (live) return stop();
-    $('msg').textContent = '';
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      $('msg').textContent = 'This browser won’t share the microphone with this page. Open it from its https:// address (GitHub Pages) in Chrome, not as a downloaded file.';
-      return;
-    }
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
-      ctx = new (window.AudioContext || window.webkitAudioContext)();
-      // keep this session's strike history when listening resumes
-      if (!eng || eng.fs !== ctx.sampleRate) eng = new D.Engine(ctx.sampleRate);
-      eng.setManual(manual);
-      const src = ctx.createMediaStreamSource(stream), mute = ctx.createGain();
-      mute.gain.value = 0; mute.connect(ctx.destination);
-      if (ctx.audioWorklet) {
-        const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
-        await ctx.audioWorklet.addModule(url);
-        const node = new AudioWorkletNode(ctx, 'cap', { numberOfInputs: 1, numberOfOutputs: 1 });
-        node.port.onmessage = e => { if (live) eng.push(e.data); };
-        src.connect(node); node.connect(mute);
-      } else {
-        const sp = ctx.createScriptProcessor(2048, 1, 1);
-        sp.onaudioprocess = e => { if (live) eng.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
-        src.connect(sp); sp.connect(mute);
-      }
-      await ctx.resume();
-      live = true;
-      $('mic').textContent = 'Stop'; $('mic').classList.add('on');
-      keepAwake();
-      render(true);
-    } catch (err) {
-      if (stream) stream.getTracks().forEach(t => t.stop());
-      stream = null;
-      $('msg').textContent = err && err.name === 'NotAllowedError'
-        ? 'Microphone permission was blocked. In Chrome, tap the icon left of the address, allow Microphone, then reload.'
-        : 'Couldn’t start the microphone: ' + (err && err.message ? err.message : err);
-    }
-  }
-  async function keepAwake() {
-    try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* not essential */ }
-  }
+  async function keepAwake() { try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* optional */ } }
   document.addEventListener('visibilitychange', () => { if (live && document.visibilityState === 'visible') { keepAwake(); if (ctx) ctx.resume(); } });
+  $('mic').addEventListener('click', start);
 
+  // ---------- views ----------
+  let view = 'tune';
+  function route() {
+    const v = (location.hash || '#tune').slice(1);
+    view = ['tune', 'unison', 'measure', 'curve'].includes(v) ? v : 'tune';
+    for (const id of ['tune', 'unison', 'measure', 'curve']) $('v-' + id).hidden = id !== view;
+    document.querySelectorAll('nav.tabs a').forEach(a => { if (a.dataset.v === view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    if (view === 'curve') drawCurve();
+    if (view === 'measure') renderMeasure();
+    if (view === 'unison' && eng) eng.setManual(umanual); // measuring clears the lock; put it back
+    if (view === 'tune') renderTuneStatic();
+  }
+  window.addEventListener('hashchange', route);
+
+  // ================= TUNE =================
+  const ORDER = T.tuningOrder();
+  const stepKey = () => ORDER[S.step].midi;
+  function setMeterKey() {
+    if (!meter || !curve) return;
+    const k = curve.byMidi(stepKey());
+    meter.setTarget(T.partial(k.f, k.B, k.n), k.n, k.f);
+  }
+  function goStep(i) {
+    S.step = (i + ORDER.length) % ORDER.length; save();
+    setMeterKey(); renderTuneStatic();
+  }
+  const SECTION_HELP = {
+    Middle: 'Felt strip in: tune the center string.',
+    Treble: 'Wedge-mute so one string sounds; tune each string in turn.',
+    Bass: 'Wedge-mute so one string sounds; tune each string in turn.'
+  };
+  function renderTuneStatic() {
+    const o = ORDER[S.step], k = curve.byMidi(o.midi);
+    const inSec = ORDER.filter(x => x.section === o.section), idx = inSec.findIndex(x => x.midi === o.midi);
+    $('tkey').textContent = nm(o.midi);
+    $('tsec').textContent = o.section + ' · ' + (idx + 1) + ' of ' + inSec.length;
+    $('tinfo').textContent = SECTION_HELP[o.section] + ' Listening to partial ' + k.n + '; target ' + (k.cents >= 0 ? '+' : '') + k.cents.toFixed(1) + '¢ from equal temperament.';
+    $('tbanner').textContent = S.measured ? '' : 'Using a typical upright curve. Measure your piano (Measure tab, about a minute) for a curve that fits it.';
+    const done = Object.keys(S.done).length;
+    $('kbt').textContent = 'Progress · ' + done + ' of 88 keys held in tune';
+    const kb = $('kb');
+    if (!kb.children.length) {
+      let h = '';
+      for (let m = T.LO; m <= T.HI; m++) h += '<i data-m="' + m + '" class="' + (BLACK.has(m % 12) ? 'blk' : '') + '" title="' + nm(m) + '"></i>';
+      kb.innerHTML = h;
+    }
+    for (const el of kb.children) {
+      const m = +el.dataset.m;
+      el.classList.toggle('done', !!S.done[m]); el.classList.toggle('cur', m === o.midi);
+    }
+  }
+  $('kb').addEventListener('click', e => { const m = +(e.target.dataset && e.target.dataset.m); if (m) goStep(ORDER.findIndex(x => x.midi === m)); });
+  $('tprev').addEventListener('click', () => goStep(S.step - 1));
+  $('tnext').addEventListener('click', () => goStep(S.step + 1));
+  $('next').addEventListener('click', () => goStep(S.step + 1));
+  $('tuni').addEventListener('click', () => { setUManual(stepKey()); location.hash = '#unison'; });
+  let heardMidi = null;
+  $('heard').addEventListener('click', () => { if (heardMidi != null) goStep(ORDER.findIndex(x => x.midi === heardMidi)); });
+
+  // strobe: stripes drift right when sharp, left when flat, and stand still in tune
+  let strobePhase = 0, lastFrame = 0, reading = { present: false };
+  function drawStrobe(dt) {
+    const c = $('strobe'), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const P = 28;
+    if (reading.present) strobePhase = (strobePhase + Math.max(-40, Math.min(40, reading.cents)) * 9 * dt) % P;
+    g.fillStyle = reading.present ? css(stateColor(reading)) : css('--line');
+    for (let x = -P + ((strobePhase % P) + P) % P; x < w; x += P) g.fillRect(x, 0, P / 2, h);
+  }
+  const stateColor = r => !r.present ? '--idle' : Math.abs(r.cents) <= 1 ? '--clean' : Math.abs(r.cents) <= 5 ? '--close' : '--beat';
+  function renderTuneLive() {
+    if (!live) return;
+    reading = meter.read();
+    const d = $('dial'), r = reading;
+    if (!r.present) {
+      d.dataset.s = 'idle'; $('cents').innerHTML = '—'; $('dir').textContent = 'Strike ' + nm(stepKey()) + ' and hold the key down.';
+      $('needle').style.left = '50%';
+    } else {
+      const c = r.cents, a = Math.abs(c);
+      d.dataset.s = a <= 1 ? 'ok' : a <= 5 ? 'close' : 'off';
+      $('cents').innerHTML = (r.fine ? '' : '≈') + (c >= 0 ? '+' : '−') + (r.fine ? a.toFixed(1) : a.toFixed(0)) + '<small>¢</small>';
+      $('dir').textContent = r.settled ? 'Holding ✓ — set the pin, test it, then Next key'
+        : a <= 0.5 ? 'In tune — hold steady'
+        : c < 0 ? 'Flat — bring it up (clockwise)' : 'Sharp — ease it down (counterclockwise)';
+      // needle: square-root scale so the last few cents get most of the width
+      const x = Math.sign(c) * Math.sqrt(Math.min(a, 25) / 25);
+      $('needle').style.left = (50 + x * 48) + '%';
+      if (r.settled && !S.done[stepKey()]) { S.done[stepKey()] = { c: Math.round(c * 10) / 10, t: Date.now() }; save(); renderTuneStatic(); }
+    }
+    // a strike on a different key: offer to jump there
+    const st = eng.strike;
+    heardMidi = null;
+    if (st && st.auto != null && !st.done && st.auto !== stepKey() && live) heardMidi = st.auto;
+    $('heard').hidden = heardMidi == null;
+    if (heardMidi != null) $('heard').textContent = 'Heard ' + nm(heardMidi) + ' · go there';
+  }
+
+  // ================= UNISON =================
+  let umanual = null, ust = null;
   const rate = f => f >= 1 ? f.toFixed(1) + ' beats/sec' : '1 beat every ' + (1 / f).toFixed(1) + ' s';
-  const cents = c => c < 0.1 ? 'under 0.1¢' : c.toFixed(c < 10 ? 1 : 0) + '¢';
+  const cfmt = c => c < 0.1 ? 'under 0.1¢' : c.toFixed(c < 10 ? 1 : 0) + '¢';
   const WORDS = { clean: 'Clean', close: 'Close', beating: 'Beating', listening: 'Listening…', idle: 'Strike a key' };
-
-  // metric for comparing strikes: the mismatch in Hz, or the bound when no beat was found
   const gap = h => h.df != null ? h.df : (h.bound != null ? h.bound * 0.5 : null);
-
   function trend(cur, prev) {
     if (!cur || !prev || cur.status === 'listening') return '';
     if (cur.status === 'clean') return 'Clean — pull the mute and move on.';
@@ -603,54 +1168,50 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
     if (r > 1.25) return 'Worse than last strike. Turn the pin back the other way.';
     return 'About the same as last strike. Turn a touch more.';
   }
-
-  function render(force) {
-    if (!eng) return;
-    st = eng.state();
-    const midi = manual != null ? manual : st.midi;
-    $('note').textContent = midi != null ? D.noteName(midi) : '—';
-    $('mode').textContent = manual != null ? 'Locked · tap for auto' : 'Auto-detect';
-    $('mode').classList.toggle('locked', manual != null);
-
-    const r = st.result, v = $('verdict');
-    let s = 'idle', detail = 'Strike a key and hold it down for 3–5 seconds.';
-    if (st.phase === 'listening') { s = 'listening'; detail = 'Hold the key down…'; }
+  function setUManual(m) {
+    umanual = m == null ? null : Math.max(21, Math.min(108, m));
+    if (eng) { eng.setManual(umanual); eng.reanalyze(); }
+    renderUnison();
+  }
+  const ubase = () => umanual != null ? umanual : (ust && ust.midi != null ? ust.midi : stepKey());
+  $('down').addEventListener('click', () => setUManual(ubase() - 1));
+  $('up').addEventListener('click', () => setUManual(ubase() + 1));
+  $('mode').addEventListener('click', () => setUManual(umanual != null ? null : (ust && ust.midi != null ? ust.midi : null)));
+  function renderUnison() {
+    $('mode').textContent = umanual != null ? 'Locked · tap for auto' : 'Auto-detect';
+    if (!eng) { $('note').textContent = umanual != null ? nm(umanual) : '—'; return; }
+    ust = eng.state();
+    const midi = umanual != null ? umanual : ust.midi;
+    $('note').textContent = midi != null ? nm(midi) : '—';
+    const r = ust.result, v = $('verdict');
+    let s = 'idle', detail = 'Mute so two strings sound, strike, and hold the key down for 3–5 seconds.';
+    if (ust.phase === 'listening') { s = 'listening'; detail = 'Hold the key down…'; }
     if (r) {
       s = r.status;
       if (s === 'listening') detail = 'Hold the key down — about 3 seconds of ringing needed.';
-      else if (r.df != null) detail = rate(r.best.fb) + ' on partial ' + r.best.n + ' · strings about ' + cents(r.cents) + ' apart';
-      else detail = 'No beat in ' + r.T.toFixed(1) + ' s of ringing · within ' + cents(r.boundCents);
+      else if (r.df != null) detail = rate(r.best.fb) + ' on partial ' + r.best.n + ' · strings about ' + cfmt(r.cents) + ' apart';
+      else detail = 'No beat in ' + r.T.toFixed(1) + ' s of ringing · within ' + cfmt(r.boundCents);
     }
-    v.dataset.s = s;
-    $('word').textContent = WORDS[s];
-    $('detail').textContent = detail;
-
-    // trend: this strike against the previous finished strike on the same key
-    const same = eng.history.filter(h => h.midi === st.midi && h !== st.hist);
-    const prev = same[same.length - 1];
-    const cur = st.hist || (r ? { status: r.status, df: r.df, bound: r.bound } : null);
+    v.dataset.s = s; $('word').textContent = WORDS[s]; $('detail').textContent = detail;
+    const same = eng.history.filter(h => h.midi === ust.midi && h !== ust.hist), prev = same[same.length - 1];
+    const cur = ust.hist || (r ? { status: r.status, df: r.df, bound: r.bound } : null);
     $('trend').textContent = prev && Date.now() - prev.t < 5 * 60e3 ? trend(cur, prev) : '';
-
-    drawRows(r);
-    drawZoom(st.zoom, r);
-    drawHist(midi);
+    drawRows(r); drawZoom(ust.zoom, r); drawHist(midi);
   }
-
   function sizeCanvas(c) {
     const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
     return { g, w, h };
   }
-
   function drawRows(r) {
     const box = $('rows');
     if (!r || !r.parts) return;
     if (box.dataset.n !== r.parts.map(p => p.ch.n).join()) {
       box.dataset.n = r.parts.map(p => p.ch.n).join();
-      box.innerHTML = r.parts.map(p => '<div class="row"><div class="lab"><b>Partial ' + p.ch.n + '</b><span></span></div><canvas></canvas></div>').join('');
+      box.innerHTML = r.parts.map(p => '<div class="urow"><div class="lab"><b>Partial ' + p.ch.n + '</b><span></span></div><canvas></canvas></div>').join('');
     }
-    const rows = box.querySelectorAll('.row'), col = { clean: '--clean', close: '--close', beating: '--beat' };
+    const rows = box.querySelectorAll('.urow'), col = { clean: '--clean', close: '--close', beating: '--beat' };
     r.parts.forEach((p, i) => {
       const lab = rows[i].querySelector('span'), c = rows[i].querySelector('canvas');
       const { g, w, h } = sizeCanvas(c);
@@ -658,7 +1219,6 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
       const a = p.a;
       if (!a) { lab.textContent = 'waiting'; return; }
       const sR = a.detected ? (a.fb / p.ch.n * r.nTop < 0.3 ? 'clean' : a.fb / p.ch.n * r.nTop < 1 ? 'close' : 'beating') : 'clean';
-      // a partial whose reading disagrees with the overall answer is shown as unclear, not as a second opinion
       const agrees = !a.detected || r.df == null || Math.abs(a.fb / p.ch.n - r.df) <= 0.35 * r.df;
       lab.textContent = !a.detected ? 'no beat' : agrees ? rate(a.fb) : 'unclear';
       const y = a.r, n = y.length;
@@ -667,16 +1227,12 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
       const fd = p.ch.fd, span = Math.max(4, n / fd);
       g.strokeStyle = css(col[sR]); g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath();
       const step = Math.max(1, Math.floor(n / (w * 2)));
-      for (let k = 0; k < n; k += step) {
-        const X = (k / fd) / span * w, Y = h / 2 - (y[k] * 8.686) / m * (h / 2 - 4);
-        k ? g.lineTo(X, Y) : g.moveTo(X, Y);
-      }
+      for (let k = 0; k < n; k += step) { const X = (k / fd) / span * w, Y = h / 2 - (y[k] * 8.686) / m * (h / 2 - 4); k ? g.lineTo(X, Y) : g.moveTo(X, Y); }
       g.stroke();
       g.fillStyle = css('--soft'); g.font = '11px "Instrument Sans",system-ui'; g.textAlign = 'right';
       g.fillText('±' + m + ' dB · ' + span.toFixed(0) + ' s', w - 2, 12);
     });
   }
-
   function drawZoom(z, r) {
     const c = $('zc'), { g, w, h } = sizeCanvas(c);
     if (!z || !r || !r.parts) { $('zt').textContent = 'Close-up of the partial'; return; }
@@ -691,42 +1247,151 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}deta
     z.pts.forEach(([f, db], k) => { const yy = Y(Math.max(-50, db)); k ? g.lineTo(X(f), yy) : g.moveTo(X(f), yy); });
     g.stroke();
   }
-
   function drawHist(midi) {
     const list = eng.history.filter(h => h.midi === midi).slice(-6).reverse();
-    $('ht').textContent = midi != null ? 'Strikes on ' + D.noteName(midi) : 'Strikes on this key';
+    $('ht').textContent = midi != null ? 'Strikes on ' + nm(midi) : 'Strikes on this key';
     const col = { clean: '--clean', close: '--close', beating: '--beat' }, now = Date.now();
     $('hist').innerHTML = list.map(h => {
-      const what = h.df != null ? cents(h.cents) + ' apart' : 'within ' + cents(h.boundCents);
+      const what = h.df != null ? cfmt(h.cents) + ' apart' : 'within ' + cfmt(h.boundCents);
       const ago = Math.round((now - h.t) / 1000);
       return '<li><span class="dot" style="background:var(' + col[h.status] + ')"></span><span><b>' + WORDS[h.status] + '</b> · ' + what +
         '</span><span class="ago">' + (ago < 60 ? ago + ' s ago' : Math.round(ago / 60) + ' min ago') + '</span></li>';
     }).join('');
   }
 
-  function setManual(m) {
-    manual = m == null ? null : Math.max(21, Math.min(108, m));
-    if (eng) { eng.setManual(manual); eng.reanalyze(); render(true); } else $('note').textContent = manual != null ? D.noteName(manual) : '—';
-    $('mode').textContent = manual != null ? 'Locked · tap for auto' : 'Auto-detect';
-    $('mode').classList.toggle('locked', manual != null);
+  // ================= MEASURE =================
+  let M = null; // { list, i, lastOnset, mismatch }
+  function startMeasure(list) {
+    M = { list, i: 0, lastOnset: eng && eng.strike ? eng.strike.onset : -1, mismatch: null, note: '' };
+    if (eng) eng.setManual(null);
+    renderMeasure();
+    if (!live) $('mres').textContent = 'Tap Start listening first.';
   }
-  const base = () => manual != null ? manual : (st && st.midi != null ? st.midi : 60);
-  $('down').addEventListener('click', () => setManual(base() - 1));
-  $('up').addEventListener('click', () => setManual(base() + 1));
-  $('mode').addEventListener('click', () => setManual(manual != null ? null : (st && st.midi != null ? st.midi : null)));
-  $('mic').addEventListener('click', start);
+  $('mquick').addEventListener('click', () => startMeasure(T.QUICK_KEYS.slice()));
+  $('mfull').addEventListener('click', () => { const l = []; for (let m = T.LO; m <= T.HI; m++) l.push(m); startMeasure(l); });
+  $('mskip').addEventListener('click', () => { if (!M) return; M.i++; M.mismatch = null; M.note = ''; afterStep(); });
+  $('mback').addEventListener('click', () => { if (!M || M.i === 0) return; M.i--; M.mismatch = null; M.note = 'Strike ' + nm(M.list[M.i]) + ' again.'; renderMeasure(); });
+  $('mdone').addEventListener('click', () => finishMeasure());
+  $('mretry').addEventListener('click', () => { if (!M) return; M.mismatch = null; M.note = 'Strike ' + nm(M.list[M.i]) + ' again.'; renderMeasure(); });
+  $('muse').addEventListener('click', () => { if (!M || !M.mismatch) return; const o = M.mismatch.onset; M.mismatch = null; measureAt(o, M.list[M.i]); });
+  function afterStep() { if (M.i >= M.list.length) finishMeasure(); else renderMeasure(); }
+  function finishMeasure() {
+    if (M && Object.keys(S.samples).length) S.measured = { t: Date.now(), n: Object.keys(S.samples).length, mode: M.list.length > 20 ? 'all keys' : 'quick sample' };
+    M = null; save(); rebuild(); renderMeasure();
+  }
+  function measureAt(onset, midi) {
+    const a = onset + Math.round(0.06 * eng.fs);
+    const r = T.measureNote(eng.raw(a, a + 65536), eng.fs, midi, S.a4, model);
+    if (!r) { M.note = 'Couldn’t read ' + nm(midi) + '. Strike it again, a little harder.'; renderMeasure(); return; }
+    S.samples[midi] = { midi, B: r.B, f: r.f, pitchCents: r.pitchCents, nPartials: r.nPartials, rms: r.rms, reliableB: r.reliableB };
+    M.note = nm(midi) + ': ' + (r.pitchCents >= 0 ? '+' : '') + r.pitchCents.toFixed(1) + '¢ now · B ' + r.B.toExponential(1) + (r.reliableB ? '' : ' (weak reading)');
+    M.i++; save(); afterStep();
+  }
+  function measureTick() {
+    if (!M || !live || M.mismatch || M.i >= M.list.length) return;
+    const s = eng.strike;
+    if (!s || s.onset === M.lastOnset) return;
+    if (eng.pos < s.onset + Math.round(0.06 * eng.fs) + 65536) { $('mres').textContent = 'Listening… keep holding'; return; }
+    M.lastOnset = s.onset;
+    const want = M.list[M.i];
+    if (s.auto != null && s.auto !== want) { M.mismatch = { onset: s.onset, heard: s.auto }; M.note = 'That sounded like ' + nm(s.auto) + ', not ' + nm(want) + '.'; renderMeasure(); return; }
+    measureAt(s.onset, want);
+  }
+  function renderMeasure() {
+    const running = !!M;
+    $('mstart').hidden = running; $('mrun').hidden = !running;
+    if (running) {
+      const want = M.list[Math.min(M.i, M.list.length - 1)];
+      $('mstep').textContent = 'Key ' + (M.i + 1) + ' of ' + M.list.length;
+      $('mkey').textContent = nm(want);
+      $('mbar').style.width = (M.i / M.list.length * 100) + '%';
+      $('mres').textContent = M.note || (live ? 'Waiting for the strike…' : 'Tap Start listening first.');
+      $('mmis').hidden = !M.mismatch;
+      $('mback').disabled = M.i === 0;
+    }
+    $('mlast').textContent = S.measured ? 'Last measured ' + new Date(S.measured.t).toLocaleDateString() + ' (' + S.measured.mode + ', ' + S.measured.n + ' keys). Measuring again replaces readings key by key.' : 'Not measured yet: the app is using a typical upright curve.';
+    const rows = Object.values(S.samples).sort((a, b) => a.midi - b.midi);
+    $('mtable').hidden = !rows.length;
+    $('mrows').innerHTML = rows.map(r => '<tr><td>' + nm(r.midi) + '</td><td>' + (r.pitchCents >= 0 ? '+' : '') + r.pitchCents.toFixed(1) + '¢</td><td>' + r.B.toExponential(1) + '</td><td>' + (r.reliableB ? 'good' : 'weak') + '</td></tr>').join('');
+  }
 
+  // ================= CURVE =================
+  $('stretch').value = S.stretch; $('a4').value = S.a4; $('raise').checked = S.raiseOn;
+  $('stretch').addEventListener('input', e => { S.stretch = +e.target.value; save(); rebuild(); drawCurve(); });
+  $('a4').addEventListener('change', e => { const v = +e.target.value; if (v >= 415 && v <= 466) { S.a4 = v; save(); rebuild(); drawCurve(); } else e.target.value = S.a4; });
+  $('raise').addEventListener('change', e => { S.raiseOn = e.target.checked; save(); rebuild(); drawCurve(); });
+  $('resetp').addEventListener('click', () => { if (resetArm('resetp', 'Tap again to clear progress')) { S.done = {}; S.step = 0; save(); setMeterKey(); renderTuneStatic(); } });
+  $('resetm').addEventListener('click', () => { if (resetArm('resetm', 'Tap again to forget')) { S.samples = {}; S.measured = null; save(); rebuild(); drawCurve(); } });
+  const armed = {};
+  function resetArm(id, label) { // two taps instead of a confirm() dialog
+    if (armed[id]) { clearTimeout(armed[id].t); $(id).textContent = armed[id].txt; delete armed[id]; return true; }
+    armed[id] = { txt: $(id).textContent, t: setTimeout(() => { $(id).textContent = armed[id].txt; delete armed[id]; }, 3000) };
+    $(id).textContent = label; return false;
+  }
+  function drawCurve() {
+    $('sval').textContent = S.stretch === 0 ? '(standard)' : (S.stretch > 0 ? '+' : '') + S.stretch.toFixed(1);
+    $('ctitle').textContent = S.measured ? 'Tuning curve for your piano' : 'Tuning curve (typical upright until you measure)';
+    $('raisel').textContent = raise.avg == null ? 'Pitch raise: aim slightly high so the piano settles at pitch' : 'Pitch raise: aim +' + raise.raise.toFixed(1) + '¢ high';
+    $('raiseh').textContent = raise.avg == null ? 'Measure the piano to get a suggested amount.'
+      : 'Measured keys sit at ' + (raise.avg >= 0 ? '+' : '') + raise.avg.toFixed(1) + '¢ (middle value). ' + (raise.raise > 0 ? 'Raising tension pulls the rest of the piano flat, so the first pass aims a little high. Turn this off for the second pass.' : 'Close enough to pitch that no overshoot is needed.');
+    const c = $('cc'), { g, w, h } = sizeCanvas(c), keys = curve.keys;
+    const smp = Object.values(S.samples);
+    let lo = -10, hi = 10;
+    for (const k of keys) { lo = Math.min(lo, k.cents - 3); hi = Math.max(hi, k.cents + 3); }
+    for (const s of smp) { lo = Math.min(lo, s.pitchCents - 3); hi = Math.max(hi, s.pitchCents + 3); }
+    lo = Math.floor(lo / 10) * 10; hi = Math.ceil(hi / 10) * 10;
+    const L = 34, R = 6, Tp = 8, Bt = 22, X = m => L + (m - 21) / 87 * (w - L - R), Y = v => Tp + (hi - v) / (hi - lo) * (h - Tp - Bt);
+    g.font = '11px "Instrument Sans",system-ui'; g.fillStyle = css('--soft'); g.strokeStyle = css('--line'); g.lineWidth = 1;
+    const stepY = hi - lo > 60 ? 20 : 10;
+    g.textAlign = 'right';
+    for (let v = Math.ceil(lo / stepY) * stepY; v <= hi; v += stepY) {
+      g.strokeStyle = css(v === 0 ? '--soft' : '--line');
+      g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(w - R, Y(v)); g.stroke(); g.fillText((v > 0 ? '+' : '') + v, L - 4, Y(v) + 4);
+    }
+    g.textAlign = 'center';
+    for (const m of [21, 36, 48, 60, 72, 84, 96, 108]) g.fillText(nm(m), X(m), h - 5);
+    g.strokeStyle = css('--ink'); g.lineWidth = 2.5; g.beginPath();
+    keys.forEach((k, i) => { i ? g.lineTo(X(k.midi), Y(k.cents)) : g.moveTo(X(k.midi), Y(k.cents)); }); g.stroke();
+    g.fillStyle = css('--beat');
+    for (const s of smp) { g.beginPath(); g.arc(X(s.midi), Y(s.pitchCents), 3.5, 0, 7); g.fill(); }
+    // B chart
+    const b = $('bc'), B2 = sizeCanvas(b), gb = B2.g, wb = B2.w, hb = B2.h;
+    const lb = -4.5, hbV = -1;
+    const Xb = m => L + (m - 21) / 87 * (wb - L - R), Yb = v => Tp + (hbV - v) / (hbV - lb) * (hb - Tp - Bt);
+    gb.font = '11px "Instrument Sans",system-ui'; gb.fillStyle = css('--soft'); gb.strokeStyle = css('--line'); gb.lineWidth = 1; gb.textAlign = 'right';
+    for (let v = -4; v <= -1; v++) { gb.beginPath(); gb.moveTo(L, Yb(v)); gb.lineTo(wb - R, Yb(v)); gb.stroke(); gb.fillText('1e' + v, L - 4, Yb(v) + 4); }
+    gb.textAlign = 'center';
+    for (const m of [21, 48, 72, 108]) gb.fillText(nm(m), Xb(m), hb - 5);
+    gb.strokeStyle = css('--ink'); gb.lineWidth = 2; gb.beginPath();
+    for (let m = 21; m <= 108; m++) { const v = Math.log10(T.modelB(model, m)); m > 21 ? gb.lineTo(Xb(m), Yb(v)) : gb.moveTo(Xb(m), Yb(v)); }
+    gb.stroke();
+    for (const s of smp) { gb.fillStyle = css(s.reliableB ? '--clean' : '--idle'); gb.beginPath(); gb.arc(Xb(s.midi), Yb(Math.log10(s.B)), 3.5, 0, 7); gb.fill(); }
+  }
+
+  // ---------- main loop ----------
+  let last = 0;
   function loop(t) {
+    const dt = lastFrame ? Math.min(0.1, (t - lastFrame) / 1000) : 0; lastFrame = t;
     if (eng && live) {
       const lv = eng.level;
       $('lvl').style.width = Math.max(0, Math.min(100, (lv + 70) / 70 * 100)) + '%';
       $('lvl').style.background = lv > -6 ? css('--beat') : css('--clean');
-      if (t - last > 250) { last = t; render(); }
+    }
+    if (view === 'tune') drawStrobe(dt);
+    if (t - last > 120) {
+      last = t;
+      if (view === 'tune' && live) renderTuneLive();
+      if (view === 'measure') measureTick();
     }
     requestAnimationFrame(loop);
   }
+  // the beat analysis is heavier, so the unison view refreshes four times a second
+  window.setInterval(() => { if (view === 'unison' && eng) renderUnison(); }, 250);
+
+  rebuild();
+  route();
   requestAnimationFrame(loop);
-  window.addEventListener('resize', () => render(true));
+  window.addEventListener('resize', () => { if (view === 'curve') drawCurve(); });
 }
 </script>
 </body>
