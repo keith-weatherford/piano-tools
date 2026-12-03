@@ -209,6 +209,9 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     <div class="box" id="mtable" hidden>
       <h2>Measured keys</h2>
       <table><thead><tr><th>Key</th><th>Now vs equal temp.</th><th>Stiffness (B)</th><th>Reading</th></tr></thead><tbody id="mrows"></tbody></table>
+      <button id="mcopy" type="button" style="width:100%;margin-top:12px">Copy measurements</button>
+      <p class="hint" id="mcopyh">Copies the readings as text, to paste into a chat with Claude.</p>
+      <textarea id="mcopyt" hidden readonly style="width:100%;height:120px;font:12px/1.4 ui-monospace,monospace;margin-top:8px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></textarea>
     </div>
   </section>
 
@@ -220,9 +223,13 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
       <p class="hint" id="ccap">Line: where each key will be tuned, in cents from textbook equal temperament. Dots: where the measured keys are now.</p>
     </div>
     <div class="box">
-      <label class="ctl" for="stretch">Stretch <span id="sval" class="sub"></span></label>
-      <input type="range" id="stretch" min="-1" max="1" step="0.1" value="0">
-      <div class="ends"><span>Calmer (narrower octaves)</span><span>Brighter (wider)</span></div>
+      <div class="ctl" style="font-weight:600;margin-top:4px">Stretch <span id="sval" class="sub"></span></div>
+      <div class="key" style="margin:6px 0 4px">
+        <button id="sdown" type="button" aria-label="Less stretch">−</button>
+        <button id="sreset" type="button">Standard</button>
+        <button id="sup" type="button" aria-label="More stretch">+</button>
+      </div>
+      <div class="ends"><span>− calmer (narrower octaves)</span><span>brighter (wider) +</span></div>
       <label class="ctl" for="a4">A4 reference (Hz)</label>
       <input type="number" id="a4" min="415" max="466" step="0.5" value="440">
       <label class="toggle"><input type="checkbox" id="raise"> <span id="raisel">Pitch raise: aim slightly high so the piano settles at pitch</span></label>
@@ -745,46 +752,58 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     const p1 = partial(f, B, 1);
     return {
       midi, f, B, nPartials: used.length, rms,
-      reliableB: used.length >= (midi >= 90 ? 3 : 4) && rms < 3,
+      reliableB: used.length >= (midi >= 90 ? 3 : 4) && rms < (midi < 48 ? 5 : 3), // bass: wound strings and two-string unisons scatter more
       pitchCents: cents(p1, et(midi, a4))
     };
   }
 
   // ---------- Fit the keyboard model to measured keys ----------
+  // Weak readings (scattered bass, two strings sounding, short treble notes) still count, at
+  // lower weight, and an iteratively reweighted fit stops a few strays from bending the line.
+  // The default bass rise is used only when there are no bass readings at all.
   function fitModel(samples) {
-    const good = samples.filter(s => s && s.reliableB && s.B > 0);
-    if (good.length < 2) {
-      if (good.length === 1) { // keep the default shape, shift it to the one reading
-        const s = good[0], M = Object.assign({}, DEFAULT_MODEL);
+    const use = samples.filter(s => s && s.B > 0 && isFinite(s.B) && (s.nPartials || 0) >= 3);
+    const w0 = s => Math.min(4, s.nPartials) / Math.max(0.5, s.rms || 0.5) * (s.reliableB ? 1 : 0.3);
+    if (use.length < 2) {
+      if (use.length === 1) { // keep the default shape, shift it to the one reading
+        const s = use[0], M = Object.assign({}, DEFAULT_MODEL);
         M.c0 += Math.log10(s.B) - Math.log10(modelB(M, s.midi)); M.fitted = true; return M;
       }
       return Object.assign({}, DEFAULT_MODEL);
     }
     let best = null;
     for (let mb = 28; mb <= 52; mb++) {
-      const bassN = good.filter(s => s.midi < mb).length;
-      // with no bass readings below the break, keep the default bass rise
-      const fixC2 = bassN < 2;
-      const rows = good.map(s => ({ y: Math.log10(s.B), x1: s.midi - 60, x2: Math.max(0, mb - s.midi), w: Math.min(4, s.nPartials) / Math.max(0.3, s.rms) }));
-      let c;
-      if (fixC2) {
-        const c2 = DEFAULT_MODEL.c2;
-        c = linfit(rows.map(r => ({ y: r.y - c2 * r.x2, xs: [1, r.x1], w: r.w })));
-        if (!c) continue; c = [c[0], c[1], c2];
-      } else {
-        c = linfit(rows.map(r => ({ y: r.y, xs: [1, r.x1, r.x2], w: r.w })));
-        if (!c) continue;
+      const fixC2 = use.filter(s => s.midi < mb).length < 2;
+      const rows = use.map(s => ({ y: Math.log10(s.B), x1: s.midi - 60, x2: Math.max(0, mb - s.midi), w0: w0(s), w: w0(s) }));
+      let c = null, scale = 0.1;
+      for (let it = 0; it < 5; it++) {
+        let cc;
+        if (fixC2) {
+          const c2 = DEFAULT_MODEL.c2;
+          cc = linfit(rows.map(r => ({ y: r.y - c2 * r.x2, xs: [1, r.x1], w: r.w })));
+          if (cc) cc = [cc[0], cc[1], c2];
+        } else cc = linfit(rows.map(r => ({ y: r.y, xs: [1, r.x1, r.x2], w: r.w })));
+        if (!cc) break;
+        // keep the shape physical, then re-center
+        cc[1] = clamp(cc[1], 0.008, 0.06); cc[2] = clamp(cc[2], 0, 0.12);
+        let off = 0, sw = 0;
+        for (const r of rows) { off += r.w * (r.y - (cc[0] + cc[1] * r.x1 + cc[2] * r.x2)); sw += r.w; }
+        if (sw > 0) cc[0] += off / sw;
+        c = cc;
+        // Tukey biweight on the residuals (log10 units)
+        const res = rows.map(r => r.y - (c[0] + c[1] * r.x1 + c[2] * r.x2));
+        const mad = res.map(Math.abs).sort((p, q) => p - q)[res.length >> 1];
+        scale = Math.max(0.12, 1.4826 * mad);
+        const k = 4.685 * scale;
+        rows.forEach((r, i) => { const u = res[i] / k; r.w = Math.abs(u) < 1 ? r.w0 * (1 - u * u) ** 2 : 0; });
       }
-      // keep the shape physical
-      c[1] = clamp(c[1], 0.008, 0.06); c[2] = clamp(c[2], 0, 0.12);
-      let err = 0, sw = 0;
-      for (const r of rows) { const e = r.y - (c[0] + c[1] * r.x1 + c[2] * r.x2); err += r.w * e * e; sw += r.w; }
-      // re-centre c0 after clamping
-      let off = 0; for (const r of rows) off += r.w * (r.y - (c[0] + c[1] * r.x1 + c[2] * r.x2)); c[0] += off / sw;
-      if (!best || err < best.err) best = { err, c, mb };
+      if (!c) continue;
+      let err = 0;
+      for (const r of rows) { const e = r.y - (c[0] + c[1] * r.x1 + c[2] * r.x2); err += r.w0 * Math.min(e * e, 0.09); }
+      if (!best || err < best.err) best = { err, c, mb, scale };
     }
     if (!best) return Object.assign({}, DEFAULT_MODEL);
-    return { c0: best.c[0], c1: best.c[1], c2: best.c[2], mb: best.mb, fitted: true, rmsLog: Math.sqrt(best.err / good.length) };
+    return { c0: best.c[0], c1: best.c[1], c2: best.c[2], mb: best.mb, fitted: true, scatterLog: best.scale };
   }
   function linfit(rows) { // weighted least squares, rows: {y, xs[], w}
     const p = rows[0].xs.length, A = [], b = new Array(p).fill(0);
@@ -834,7 +853,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     const a4 = opts.a4 || 440, stretch = opts.stretch || 0, model = opts.model || DEFAULT_MODEL;
     const raise = opts.raise || 0; // pitch-raise overshoot in cents, added to every target
     const B = {}, f = {};
-    for (let m = LO; m <= HI; m++) B[m] = modelB(model, m);
+    for (let m = LO; m <= HI; m++) B[m] = opts.B ? opts.B[m] : modelB(model, m);
     f[69] = a4 / Math.sqrt(1 + B[69]);
     f[57] = solveOctave(f[69], B[69], B[57], octaveType(57, stretch), false);
     // the temperament octave A3-A4 divided into 12 equal steps (by fundamental pitch)
@@ -982,6 +1001,8 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
   // ---------- saved state ----------
   const KEY = 'pianoTuner.v1';
   const S = Object.assign({ a4: 440, stretch: 0, raiseOn: false, samples: {}, measured: null, done: {}, step: 0 }, load());
+  // v2: the old stretch slider could be moved by scrolling; start from standard once
+  if (!S.v2) { S.stretch = 0; S.v2 = true; save(); }
   function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage unavailable */ } }
 
@@ -1315,9 +1336,23 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     $('mrows').innerHTML = rows.map(r => '<tr><td>' + nm(r.midi) + '</td><td>' + (r.pitchCents >= 0 ? '+' : '') + r.pitchCents.toFixed(1) + '¢</td><td>' + r.B.toExponential(1) + '</td><td>' + (r.reliableB ? 'good' : 'weak') + '</td></tr>').join('');
   }
 
+  $('mcopy').addEventListener('click', async () => {
+    const r6 = v => Math.round(v * 1e6) / 1e6;
+    const data = { app: 'piano-tuner', a4: S.a4, stretch: S.stretch, raiseOn: S.raiseOn, measured: S.measured,
+      samples: Object.values(S.samples).sort((a, b) => a.midi - b.midi).map(x => [nm(x.midi), x.midi, Math.round(x.pitchCents * 100) / 100, r6(x.B), x.nPartials, Math.round(x.rms * 100) / 100, x.reliableB ? 1 : 0]),
+      fields: ['key', 'midi', 'centsNow', 'B', 'partials', 'rmsCents', 'good'] };
+    const txt = JSON.stringify(data);
+    try { await navigator.clipboard.writeText(txt); $('mcopyh').textContent = 'Copied ' + data.samples.length + ' readings. Paste them into the chat.'; $('mcopyt').hidden = true; }
+    catch (e) { const t = $('mcopyt'); t.hidden = false; t.value = txt; t.focus(); t.select(); $('mcopyh').textContent = 'Copy didn\u2019t work here; the text is selected below. Long-press and Copy.'; }
+  });
+
   // ================= CURVE =================
-  $('stretch').value = S.stretch; $('a4').value = S.a4; $('raise').checked = S.raiseOn;
-  $('stretch').addEventListener('input', e => { S.stretch = +e.target.value; save(); rebuild(); drawCurve(); });
+  $('a4').value = S.a4; $('raise').checked = S.raiseOn;
+  // step buttons instead of a slider, so scrolling the page can't change the stretch
+  const setStretch = v => { S.stretch = Math.round(Math.max(-1, Math.min(1, v)) * 10) / 10; save(); rebuild(); drawCurve(); };
+  $('sdown').addEventListener('click', () => setStretch(S.stretch - 0.1));
+  $('sup').addEventListener('click', () => setStretch(S.stretch + 0.1));
+  $('sreset').addEventListener('click', () => setStretch(0));
   $('a4').addEventListener('change', e => { const v = +e.target.value; if (v >= 415 && v <= 466) { S.a4 = v; save(); rebuild(); drawCurve(); } else e.target.value = S.a4; });
   $('raise').addEventListener('change', e => { S.raiseOn = e.target.checked; save(); rebuild(); drawCurve(); });
   $('resetp').addEventListener('click', () => { if (resetArm('resetp', 'Tap again to clear progress')) { S.done = {}; S.step = 0; save(); setMeterKey(); renderTuneStatic(); } });
@@ -1330,6 +1365,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
   }
   function drawCurve() {
     $('sval').textContent = S.stretch === 0 ? '(standard)' : (S.stretch > 0 ? '+' : '') + S.stretch.toFixed(1);
+    $('sdown').disabled = S.stretch <= -1; $('sup').disabled = S.stretch >= 1;
     $('ctitle').textContent = S.measured ? 'Tuning curve for your piano' : 'Tuning curve (typical upright until you measure)';
     $('raisel').textContent = raise.avg == null ? 'Pitch raise: aim slightly high so the piano settles at pitch' : 'Pitch raise: aim +' + raise.raise.toFixed(1) + '¢ high';
     $('raiseh').textContent = raise.avg == null ? 'Measure the piano to get a suggested amount.'
