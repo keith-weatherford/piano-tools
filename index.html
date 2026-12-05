@@ -781,7 +781,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     const p1 = partial(f, B, 1);
     return {
       midi, f, B, nPartials: used.length, rms,
-      reliableB: used.length >= (midi >= 90 ? 3 : 4) && rms < (midi < 48 ? 5 : 3), // bass: wound strings and two-string unisons scatter more
+      reliableB: isReliable(midi, used.length, rms),
       pitchCents: cents(p1, et(midi, a4))
     };
   }
@@ -790,9 +790,13 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
   // Weak readings (scattered bass, two strings sounding, short treble notes) still count, at
   // lower weight, and an iteratively reweighted fit stops a few strays from bending the line.
   // The default bass rise is used only when there are no bass readings at all.
+  // bass: wound strings and two-string unisons scatter more. Saved readings are re-judged with this
+  // (not their stored flag), so readings taken under an older, stricter rule still count fully.
+  function isReliable(midi, n, rms) { return n >= (midi >= 90 ? 3 : 4) && rms < (midi < 48 ? 5 : 3); }
+  function reliable(s) { return s.nPartials != null && s.rms != null ? isReliable(s.midi, s.nPartials, s.rms) : !!s.reliableB; }
   function fitModel(samples) {
     const use = samples.filter(s => s && s.B > 0 && isFinite(s.B) && (s.nPartials || 0) >= 3);
-    const w0 = s => Math.min(4, s.nPartials) / Math.max(0.5, s.rms || 0.5) * (s.reliableB ? 1 : 0.3);
+    const w0 = s => Math.min(4, s.nPartials) / Math.max(0.5, s.rms || 0.5) * (reliable(s) ? 1 : 0.3);
     if (use.length < 2) {
       if (use.length === 1) { // keep the default shape, shift it to the one reading
         const s = use[0], M = Object.assign({}, DEFAULT_MODEL);
@@ -1052,7 +1056,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     }
   }
 
-  const api = { measureNote, fitModel, modelB, DEFAULT_MODEL, computeCurve, octaveType, listenPartial, tuningOrder, QUICK_KEYS, suggestRaise, Meter, partial, et, cents, noteName, noteFreq, LO, HI };
+  const api = { measureNote, fitModel, reliable, isReliable, modelB, DEFAULT_MODEL, computeCurve, octaveType, listenPartial, tuningOrder, QUICK_KEYS, suggestRaise, Meter, partial, et, cents, noteName, noteFreq, LO, HI };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PianoTune = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
@@ -1417,13 +1421,13 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     $('mlast').textContent = S.measured ? 'Last measured ' + new Date(S.measured.t).toLocaleDateString() + ' (' + S.measured.mode + ', ' + S.measured.n + ' keys). Measuring again replaces readings key by key.' : 'Not measured yet: the app is using a typical upright curve.';
     const rows = Object.values(S.samples).sort((a, b) => a.midi - b.midi);
     $('mtable').hidden = !rows.length;
-    $('mrows').innerHTML = rows.map(r => '<tr><td>' + nm(r.midi) + '</td><td>' + (r.pitchCents >= 0 ? '+' : '') + r.pitchCents.toFixed(1) + '¢</td><td>' + r.B.toExponential(1) + '</td><td>' + (r.reliableB ? 'good' : 'weak') + '</td></tr>').join('');
+    $('mrows').innerHTML = rows.map(r => '<tr><td>' + nm(r.midi) + '</td><td>' + (r.pitchCents >= 0 ? '+' : '') + r.pitchCents.toFixed(1) + '¢</td><td>' + r.B.toExponential(1) + '</td><td>' + (PianoTune.reliable(r) ? 'good' : 'weak') + '</td></tr>').join('');
   }
 
   $('mcopy').addEventListener('click', async () => {
     const r6 = v => Math.round(v * 1e6) / 1e6;
     const data = { app: 'piano-tuner', a4: S.a4, stretch: S.stretch, raiseOn: S.raiseOn, measured: S.measured,
-      samples: Object.values(S.samples).sort((a, b) => a.midi - b.midi).map(x => [nm(x.midi), x.midi, Math.round(x.pitchCents * 100) / 100, r6(x.B), x.nPartials, Math.round(x.rms * 100) / 100, x.reliableB ? 1 : 0]),
+      samples: Object.values(S.samples).sort((a, b) => a.midi - b.midi).map(x => [nm(x.midi), x.midi, Math.round(x.pitchCents * 100) / 100, r6(x.B), x.nPartials, Math.round(x.rms * 100) / 100, PianoTune.reliable(x) ? 1 : 0]),
       fields: ['key', 'midi', 'centsNow', 'B', 'partials', 'rmsCents', 'good'] };
     const txt = JSON.stringify(data);
     try { await navigator.clipboard.writeText(txt); $('mcopyh').textContent = 'Copied ' + data.samples.length + ' readings. Paste them into the chat.'; $('mcopyt').hidden = true; }
@@ -1485,7 +1489,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     gb.strokeStyle = css('--ink'); gb.lineWidth = 2; gb.beginPath();
     for (let m = 21; m <= 108; m++) { const v = Math.log10(T.modelB(model, m)); m > 21 ? gb.lineTo(Xb(m), Yb(v)) : gb.moveTo(Xb(m), Yb(v)); }
     gb.stroke();
-    for (const s of smp) { gb.fillStyle = css(s.reliableB ? '--clean' : '--idle'); gb.beginPath(); gb.arc(Xb(s.midi), Yb(Math.log10(s.B)), 3.5, 0, 7); gb.fill(); }
+    for (const s of smp) { gb.fillStyle = css(PianoTune.reliable(s) ? '--clean' : '--idle'); gb.beginPath(); gb.arc(Xb(s.midi), Yb(Math.log10(s.B)), 3.5, 0, 7); gb.fill(); }
   }
 
   // ---------- main loop ----------
