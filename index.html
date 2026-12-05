@@ -56,6 +56,7 @@ nav.tabs a[aria-current=page]{color:var(--ink);background:color-mix(in srgb,var(
 .dial[data-s=ok]{--c:var(--clean)}.dial[data-s=close]{--c:var(--close)}.dial[data-s=off]{--c:var(--beat)}
 #cents{font-size:64px;font-weight:700;line-height:1;color:var(--c);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 #cents small{font-size:24px;font-weight:600;margin-left:4px}
+#cents.held{opacity:.45}
 #dir{font-size:17px;font-weight:600;margin-top:6px;min-height:26px}
 #strobe{width:100%;height:46px;display:block;border-radius:10px;margin-top:12px;background:color-mix(in srgb,var(--ink) 6%,transparent)}
 .gauge{position:relative;height:40px;margin-top:10px}
@@ -905,20 +906,25 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
   class Meter {
     constructor(fs) {
       this.fs = fs; this.buf = new Float32Array(16384); this.pos = 0; this.ch = null;
-      this.noise = 1e-7; this.lvl = -120;
+      this.noise = 1e-7; this.lvl = -120; this.hist = []; this.quick = []; this.onsetT = null; this.slow = 0;
     }
     setTarget(fPartial, n, f0) {
       this.fp = fPartial; this.n = n;
       const cutoff = clamp(0.2 * f0, 6, 25);
       this.ch = new U.Channel(this.fs, n, fPartial, cutoff, Math.max(1, Math.round(this.fs / 400)));
-      this.cutoff = cutoff; this.hold = null; this.stableSince = null;
+      this.cutoff = cutoff; this.stableSince = null; this.hist = []; this.quick = []; this.lastShown = null;
     }
     push(x) {
       const B = this.buf, L = B.length;
       let e = 0;
       for (let i = 0; i < x.length; i++) { B[(this.pos + i) % L] = x[i]; e += x[i] * x[i]; }
       this.pos += x.length;
-      this.lvl = 10 * Math.log10(e / x.length + 1e-14);
+      const em = e / x.length;
+      this.lvl = 10 * Math.log10(em + 1e-14);
+      // a strike: energy jumps well above its recent level
+      const now = this.pos / this.fs;
+      if (em > 8 * (this.slow || 0) + 1e-9 && em > 1e-6 && (this.onsetT == null || now - this.onsetT > 0.3)) { this.onsetT = now; this.hist = []; this.quick = []; this.lastShown = null; this.stableSince = null; }
+      this.slow = 0.9 * (this.slow || em) + 0.1 * em;
       if (this.ch) {
         this.ch.process(x, 0, x.length);
         const cap = Math.round(this.ch.fd * 3); // keep 3 s of mixed-down signal
@@ -969,20 +975,52 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
       const df = slope / (2 * Math.PI);
       return { cents: cents(this.fp + df, this.fp), phaseRms: Math.sqrt(res / sw), mag: mmax };
     }
-    // Combined reading for the UI.
+    // Combined reading for the UI. A real string rarely gives one clean pitch: its two vibration
+    // planes beat slowly ("false beats"), which wobbles a short reading by a cent or more. So the
+    // number uses a window that grows to about a second after the strike, and shows the median of
+    // the last few readings. A quicker 0.35 s reading drives the strobe and needle, so turning the
+    // pin shows at once even though the number settles more slowly.
     read() {
+      const now = this.pos / this.fs, since = now - (this.onsetT != null ? this.onsetT : -1e9);
       const c = this.coarse();
-      if (!c || c.snr < 6) { this.stableSince = null; return { present: false }; }
-      let out = { present: true, cents: c.cents, fine: false };
-      if (Math.abs(c.cents) < 25) {
-        const fz = this.fine(0.5);
-        if (fz && fz.phaseRms < 0.6 && Math.abs(fz.cents - c.cents) < 6) out = { present: true, cents: fz.cents, fine: true, jitter: fz.phaseRms };
+      if (!c || c.snr < 6) {
+        this.stableSince = null;
+        return { present: false, hold: this.lastShown != null ? this.lastShown : null };
       }
-      const now = this.pos / this.fs;
-      if (out.fine && Math.abs(out.cents) <= 0.5) { if (this.stableSince == null) this.stableSince = now; }
+      if (since < 0.25) return { present: true, wait: true, cents: null };
+      let val = null; const moving = false;
+      if (Math.abs(c.cents) < 25) {
+        const wl = Math.min(this.winMax || 1.0, since - 0.15), ws = Math.min(0.35, wl);
+        const ok = f => f && f.phaseRms < 0.9 && Math.abs(f.cents - c.cents) < 6;
+        const fL = this.fine(wl), fS = this.fine(ws);
+        if (ok(fL)) val = fL.cents;
+        // the quick reading drives the strobe and needle, so turning the pin shows at once
+        if (ok(fS)) { this.quick.push(fS.cents); if (this.quick.length > 3) this.quick.shift(); }
+      }
+      if (val != null) { this.lastFineT = now; this.hist.push({ t: now, c: val }); }
+      else if (this.hist.length && now - this.lastFineT < 0.6) {
+        // a momentary dropout: keep showing the fine reading rather than jumping to the rough one
+        val = this.hist[this.hist.length - 1].c;
+      }
+      while (this.hist.length && now - this.hist[0].t > 2) this.hist.shift();
+      let shown, fine = val != null;
+      if (fine) {
+        const span = moving ? 0.3 : 0.6, recent = this.hist.filter(h => now - h.t <= span).map(h => h.c).sort((a, b) => a - b);
+        shown = recent.length ? recent[recent.length >> 1] : val;
+      } else { shown = c.cents; this.hist.length = 0; this.quick.length = 0; }
+      // trend: least-squares slope of the readings over the last second, cents per second
+      const tw = this.hist.filter(h => now - h.t <= 1.0);
+      let trend = 0;
+      if (tw.length >= 4) {
+        const mt = tw.reduce((a, h) => a + h.t, 0) / tw.length, mc = tw.reduce((a, h) => a + h.c, 0) / tw.length;
+        let sxy = 0, sxx = 0; for (const h of tw) { sxy += (h.t - mt) * (h.c - mc); sxx += (h.t - mt) ** 2; }
+        trend = sxx > 0 ? sxy / sxx : 0;
+      }
+      if (fine && !moving && Math.abs(shown) <= 0.5) { if (this.stableSince == null) this.stableSince = now; }
       else this.stableSince = null;
-      out.settled = this.stableSince != null && now - this.stableSince >= 1.2;
-      return out;
+      this.lastShown = shown;
+      const q = this.quick.slice().sort((a, b) => a - b), quick = fine && q.length ? q[q.length >> 1] : shown;
+      return { present: true, cents: shown, quick, fine, trend, settled: this.stableSince != null && now - this.stableSince >= 1.2 };
     }
   }
 
@@ -1070,6 +1108,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     if (eng) eng.finish();
     $('mic').textContent = 'Start listening'; $('mic').classList.remove('on');
     $('lvl').style.width = '0%';
+    heardMidi = null; $('heard').hidden = true; reading = { present: false };
   }
   async function keepAwake() { try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* optional */ } }
   document.addEventListener('visibilitychange', () => { if (live && document.visibilityState === 'visible') { keepAwake(); if (ctx) ctx.resume(); } });
@@ -1141,36 +1180,53 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
     const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
     const P = 28;
-    if (reading.present) strobePhase = (strobePhase + Math.max(-40, Math.min(40, reading.cents)) * 9 * dt) % P;
-    g.fillStyle = reading.present ? css(stateColor(reading)) : css('--line');
+    const sc = reading.present && reading.cents != null ? (reading.quick != null ? reading.quick : reading.cents) : null; // the quick reading, so the stripes react while the pin turns
+    if (sc != null) strobePhase = (strobePhase + Math.max(-40, Math.min(40, sc)) * 9 * dt) % P;
+    g.fillStyle = sc != null ? css(stateColor({ present: true, cents: sc })) : css('--line');
     for (let x = -P + ((strobePhase % P) + P) % P; x < w; x += P) g.fillRect(x, 0, P / 2, h);
   }
   const stateColor = r => !r.present ? '--idle' : Math.abs(r.cents) <= 1 ? '--clean' : Math.abs(r.cents) <= 5 ? '--close' : '--beat';
+  // needle: linear across +-5 cents (most of the width), the rest squeezed toward the ends
+  const needleX = c => { const a = Math.abs(c); return Math.sign(c) * (a <= 5 ? a / 5 * 0.7 : 0.7 + 0.3 * Math.min(1, (a - 5) / 20)); };
+  let shownC = null;
   function renderTuneLive() {
     if (!live) return;
     reading = meter.read();
-    const d = $('dial'), r = reading;
+    const d = $('dial'), r = reading, cv = $('cents');
     if (!r.present) {
-      d.dataset.s = 'idle'; $('cents').innerHTML = '—'; $('dir').textContent = 'Strike ' + nm(stepKey()) + ' and hold the key down.';
-      $('needle').style.left = '50%';
+      d.dataset.s = 'idle';
+      if (r.hold != null) { // the note has faded: keep the last reading on screen, dimmed
+        cv.classList.add('held');
+        cv.innerHTML = (r.hold >= 0 ? '+' : '\u2212') + Math.abs(r.hold).toFixed(1) + '<small>\u00a2 last</small>';
+        $('dir').textContent = 'Last reading. Strike ' + nm(stepKey()) + ' again when ready.';
+        $('needle').style.left = (50 + needleX(r.hold) * 48) + '%';
+      } else {
+        cv.classList.remove('held'); cv.innerHTML = '\u2014';
+        $('dir').textContent = 'Strike ' + nm(stepKey()) + ' and hold the key down.'; $('needle').style.left = '50%';
+      }
+      shownC = null;
+    } else if (r.wait || r.cents == null) {
+      cv.classList.remove('held'); cv.innerHTML = '\u2026'; $('dir').textContent = 'Listening\u2026';
     } else {
-      const c = r.cents, a = Math.abs(c);
+      cv.classList.remove('held');
+      // small hysteresis so the last digit doesn't flicker
+      if (shownC == null || !r.fine || Math.abs(r.cents - shownC) >= 0.15) shownC = r.cents;
+      const c = shownC, a = Math.abs(c);
       d.dataset.s = a <= 1 ? 'ok' : a <= 5 ? 'close' : 'off';
-      $('cents').innerHTML = (r.fine ? '' : '≈') + (c >= 0 ? '+' : '−') + (r.fine ? a.toFixed(1) : a.toFixed(0)) + '<small>¢</small>';
-      $('dir').textContent = r.settled ? 'Holding ✓ — set the pin, test it, then Next key'
-        : a <= 0.5 ? 'In tune — hold steady'
-        : c < 0 ? 'Flat — bring it up (clockwise)' : 'Sharp — ease it down (counterclockwise)';
-      // needle: square-root scale so the last few cents get most of the width
-      const x = Math.sign(c) * Math.sqrt(Math.min(a, 25) / 25);
-      $('needle').style.left = (50 + x * 48) + '%';
+      const arrow = r.trend > 0.8 ? ' \u2191' : r.trend < -0.8 ? ' \u2193' : '';
+      cv.innerHTML = (r.fine ? '' : '\u2248') + (c >= 0 ? '+' : '\u2212') + (r.fine ? a.toFixed(1) : a.toFixed(0)) + '<small>\u00a2' + arrow + '</small>';
+      $('dir').textContent = r.settled ? 'Holding \u2713 \u2014 set the pin, test it, then Next key'
+        : a <= 0.5 ? 'In tune \u2014 hold steady'
+        : c < 0 ? 'Flat \u2014 bring it up (clockwise)' : 'Sharp \u2014 ease it down (counterclockwise)';
+      $('needle').style.left = (50 + needleX(r.quick != null ? r.quick : c) * 48) + '%';
       if (r.settled && !S.done[stepKey()]) { S.done[stepKey()] = { c: Math.round(c * 10) / 10, t: Date.now() }; save(); renderTuneStatic(); }
     }
     // a strike on a different key: offer to jump there
     const st = eng.strike;
     heardMidi = null;
-    if (st && st.auto != null && !st.done && st.auto !== stepKey() && live) heardMidi = st.auto;
+    if (st && st.auto != null && !st.done && st.auto !== stepKey()) heardMidi = st.auto;
     $('heard').hidden = heardMidi == null;
-    if (heardMidi != null) $('heard').textContent = 'Heard ' + nm(heardMidi) + ' · go there';
+    if (heardMidi != null) $('heard').textContent = 'Heard ' + nm(heardMidi) + ' \u00b7 go there';
   }
 
   // ================= UNISON =================
