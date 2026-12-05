@@ -41,6 +41,10 @@ button:disabled{opacity:.45}
 .box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
 .hint{font-size:13px;color:var(--soft);margin:6px 0 0}
 .row2{display:flex;gap:10px;flex-wrap:wrap}.row2>button{flex:1 1 140px}
+.tonebox{display:flex;align-items:center;gap:10px;margin-top:10px}.tonebox>button{flex:0 0 auto;min-width:120px}.tonebox input[type=range]{flex:1 1 auto}
+#tone.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.micbox{margin-top:10px;font-size:14px;color:var(--soft)}.micbox select{width:100%;min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 8px;margin-top:4px}
+.micwarn{color:var(--beat,#c0392b);font-weight:600}
 [hidden]{display:none!important}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:6px max(8px,env(safe-area-inset-left)) calc(6px + env(safe-area-inset-bottom));z-index:5}
 nav.tabs a{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:10px;color:var(--soft);text-decoration:none;font-weight:600;font-size:15px}
@@ -142,6 +146,16 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     <div class="row2">
       <button id="tuni" type="button">Check unison</button>
       <button id="next" class="primary" type="button">Next key ›</button>
+    </div>
+    <div class="tonebox">
+      <button id="tone" type="button" aria-pressed="false">▶ Tone</button>
+      <input id="tvol" type="range" min="0" max="1" step="0.05" aria-label="Tone volume">
+    </div>
+    <div class="sub" id="tonehint" hidden></div>
+    <div class="micbox">
+      <label for="micsel">Microphone</label>
+      <select id="micsel"><option value="">Phone default</option></select>
+      <div id="micnow"></div>
     </div>
     <div class="box" style="margin-top:12px">
       <h2 id="kbt">Progress</h2>
@@ -1070,7 +1084,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
 
   // ---------- saved state ----------
   const KEY = 'pianoTuner.v1';
-  const S = Object.assign({ a4: 440, stretch: 0, raiseOn: false, samples: {}, measured: null, done: {}, step: 0 }, load());
+  const S = Object.assign({ a4: 440, stretch: 0, raiseOn: false, samples: {}, measured: null, done: {}, step: 0, toneVol: 0.4, micId: '' }, load());
   // v2: the old stretch slider could be moved by scrolling; start from standard once
   if (!S.v2) { S.stretch = 0; S.v2 = true; save(); }
   function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } }
@@ -1083,6 +1097,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     raise = T.suggestRaise(smp);
     curve = T.computeCurve({ a4: S.a4, stretch: S.stretch, model, raise: S.raiseOn ? raise.raise : 0 });
     if (meter) setMeterKey();
+    updateTone();
   }
 
   // ---------- audio ----------
@@ -1103,7 +1118,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
       return;
     }
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      stream = await openMic();
       ctx = new (window.AudioContext || window.webkitAudioContext)();
       if (!eng || eng.fs !== ctx.sampleRate) { eng = new D.Engine(ctx.sampleRate); meter = new T.Meter(ctx.sampleRate); setMeterKey(); }
       eng.setManual(umanual);
@@ -1123,6 +1138,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
       live = true;
       $('mic').textContent = 'Stop'; $('mic').classList.add('on');
       keepAwake();
+      showMic();
     } catch (err) {
       if (stream) stream.getTracks().forEach(t => t.stop());
       stream = null;
@@ -1141,10 +1157,89 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     $('mic').textContent = 'Start listening'; $('mic').classList.remove('on');
     $('lvl').style.width = '0%';
     heardMidi = null; $('heard').hidden = true; reading = { present: false };
+    showMic();
   }
   async function keepAwake() { try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (e) { /* optional */ } }
   document.addEventListener('visibilitychange', () => { if (live && document.visibilityState === 'visible') { keepAwake(); if (ctx) ctx.resume(); } });
   $('mic').addEventListener('click', start);
+
+  // ---------- microphone choice ----------
+  // On Android, Bluetooth earbuds can take over as the microphone (and drop to call-quality audio).
+  // The picker lets the phone's own mic be forced; the label shows which mic is actually in use.
+  const AUDIO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+  const EARBUD = /bluetooth|hands-?free|\bbt\b|buds|airpods/i;
+  async function openMic() {
+    if (S.micId) {
+      try { return await navigator.mediaDevices.getUserMedia({ audio: Object.assign({ deviceId: { exact: S.micId } }, AUDIO) }); }
+      catch (e) { S.micId = ''; save(); } // that mic is gone; fall back to the default
+    }
+    return navigator.mediaDevices.getUserMedia({ audio: AUDIO });
+  }
+  async function listMics() {
+    const sel = $('micsel');
+    try {
+      const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default');
+      sel.innerHTML = '<option value="">Phone default</option>' + devs.map((d, i) =>
+        '<option value="' + d.deviceId.replace(/"/g, '&quot;') + '">' + (d.label || 'Microphone ' + (i + 1)).replace(/</g, '&lt;') + '</option>').join('');
+      sel.value = devs.some(d => d.deviceId === S.micId) ? S.micId : '';
+    } catch (e) { /* listing not available */ }
+  }
+  function showMic() {
+    const t = stream && stream.getAudioTracks()[0], el = $('micnow');
+    if (!t) { el.textContent = 'Not listening.'; el.className = ''; return; }
+    const lab = t.label || 'microphone';
+    const bud = EARBUD.test(lab);
+    el.textContent = 'Listening through: ' + lab + (bud ? ' — that looks like the earbuds. Pick the phone’s microphone above.' : '');
+    el.className = bud ? 'micwarn' : '';
+    listMics(); // labels are only available once the mic has been allowed
+  }
+  $('micsel').addEventListener('change', async e => {
+    S.micId = e.target.value; save();
+    if (live) { await stop(); await start(); }
+  });
+  if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', () => { listMics(); });
+  showMic(); listMics();
+
+  // ---------- reference tone ----------
+  // A pure tone at the exact target of the partial the meter listens to, for tuning by ear through
+  // earbuds: strike the key and turn the pin until the beating against the tone slows to nothing.
+  // It plays from its own audio context, so it works with or without the microphone running.
+  var tctx = null, tosc = null, tgain = null, toneOn = false; // var: rebuild() can run before this line
+  function toneFreq() { const k = curve.byMidi(stepKey()); return T.partial(k.f, k.B, k.n); }
+  function toneLevel() { const v = S.toneVol; return 0.3 * v * v; } // gentle loudness taper
+  function setToneUI() {
+    const b = $('tone'); b.textContent = toneOn ? '■ Stop tone' : '▶ Tone'; b.classList.toggle('on', toneOn); b.setAttribute('aria-pressed', toneOn);
+    const h = $('tonehint'); h.hidden = !toneOn;
+    if (toneOn) { const k = curve.byMidi(stepKey()); h.textContent = 'Playing ' + toneFreq().toFixed(2) + ' Hz (partial ' + k.n + ' of ' + nm(stepKey()) + '). Strike the key and turn the pin until the beating stops.'; }
+  }
+  async function toneStart() {
+    if (!tctx) tctx = new (window.AudioContext || window.webkitAudioContext)();
+    await tctx.resume();
+    const now = tctx.currentTime;
+    tgain = tctx.createGain(); tgain.gain.setValueAtTime(0, now); tgain.gain.linearRampToValueAtTime(toneLevel(), now + 0.08);
+    tosc = tctx.createOscillator(); tosc.type = 'sine'; tosc.frequency.setValueAtTime(toneFreq(), now);
+    tosc.connect(tgain); tgain.connect(tctx.destination); tosc.start(now);
+    toneOn = true; setToneUI();
+  }
+  function toneStop() {
+    if (tosc && tctx) {
+      const now = tctx.currentTime, o = tosc;
+      tgain.gain.cancelScheduledValues(now); tgain.gain.setValueAtTime(tgain.gain.value, now); tgain.gain.linearRampToValueAtTime(0, now + 0.08);
+      o.stop(now + 0.1);
+    }
+    tosc = null; tgain = null; toneOn = false; setToneUI();
+  }
+  function updateTone() { // new key or new curve: glide to the new target
+    if (!toneOn || !tosc || !curve) return;
+    tosc.frequency.setTargetAtTime(toneFreq(), tctx.currentTime, 0.02); setToneUI();
+  }
+  $('tone').addEventListener('click', () => { if (toneOn) toneStop(); else toneStart(); });
+  $('tvol').value = S.toneVol;
+  $('tvol').addEventListener('input', e => {
+    S.toneVol = +e.target.value; save();
+    if (toneOn && tgain) tgain.gain.setTargetAtTime(toneLevel(), tctx.currentTime, 0.02);
+  });
+  window.addEventListener('hashchange', () => { if (toneOn && (location.hash || '#tune') !== '#tune') toneStop(); });
 
   // ---------- views ----------
   let view = 'tune';
@@ -1170,7 +1265,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
   }
   function goStep(i) {
     S.step = (i + ORDER.length) % ORDER.length; save();
-    setMeterKey(); renderTuneStatic();
+    setMeterKey(); renderTuneStatic(); updateTone();
   }
   const SECTION_HELP = {
     Middle: 'Felt strip in: tune the center string.',
