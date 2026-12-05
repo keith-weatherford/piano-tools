@@ -588,12 +588,40 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
       s.done = true; s.end = this.pos;
       this.record(s);
     }
+    // Steadies the verdict shown during a strike. The analysis grows as the note rings, and an
+    // estimate sitting near a boundary (0.3 or 1 beat/s on the top partial) can tip back and forth.
+    // Nothing is shown before 2.5 s of ringing; the rate is the median of the last five readings;
+    // leaving a verdict needs a 30% margin past the boundary; and a new verdict must hold for three
+    // readings in a row (about 0.75 s) before it replaces the old one. The final reading, once the
+    // note dies, is judged with the same margins.
+    stabilize(s, r) {
+      const u = s.ui || (s.ui = { shown: null, cand: null, n: 0, vs: [] });
+      if (!r) return r;
+      if (r.status === 'listening' || (!s.done && r.T < 2.5)) { r.shown = u.shown || 'listening'; return r; }
+      if (!(s.done && u.final)) { u.vs.push(r.topRate != null ? r.topRate : 0); if (u.vs.length > 5) u.vs.shift(); }
+      const sorted = u.vs.slice().sort((a, b) => a - b), vm = sorted[sorted.length >> 1];
+      const cur = u.shown, lo = 0.3, hi = 1;
+      let want;
+      if (cur === 'clean') want = vm > hi * 1.3 ? 'beating' : vm > lo * 1.3 ? 'close' : 'clean';
+      else if (cur === 'close') want = vm < lo * 0.75 ? 'clean' : vm > hi * 1.3 ? 'beating' : 'close';
+      else if (cur === 'beating') want = vm < lo * 0.75 ? 'clean' : vm < hi * 0.75 ? 'close' : 'beating';
+      else want = vm < lo ? 'clean' : vm < hi ? 'close' : 'beating';
+      if (want === cur) { u.cand = null; u.n = 0; }
+      else {
+        if (u.cand === want) u.n++; else { u.cand = want; u.n = 1; }
+        if (cur == null || u.n >= 3 || (s.done && !u.final)) { u.shown = want; u.cand = null; u.n = 0; }
+      }
+      if (s.done) u.final = true;
+      r.shown = u.shown;
+      r.rateShown = vm; // beats per second on the top partial, smoothed
+      return r;
+    }
     record(s) {
-      const r = s.channels ? this.result(s) : null;
+      const r = s.channels ? this.stabilize(s, this.result(s)) : null;
       s.final = r;
       if (s.hist) { const i = this.history.indexOf(s.hist); if (i >= 0) this.history.splice(i, 1); s.hist = null; }
-      if (r && r.status !== 'listening') {
-        s.hist = { midi: s.midi, cents: r.cents, df: r.df, status: r.status, bound: r.bound, boundCents: r.boundCents, topRate: r.topRate, t: Date.now() };
+      if (r && r.status !== 'listening' && r.shown && r.shown !== 'listening') {
+        s.hist = { midi: s.midi, cents: r.cents, df: r.df, status: r.shown, bound: r.bound, boundCents: r.boundCents, topRate: r.topRate, t: Date.now() };
         this.history.push(s.hist);
       }
       if (this.history.length > 60) this.history.shift();
@@ -602,7 +630,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     reanalyze() {
       const s = this.strike;
       if (!s || !s.channels || this.pos - s.onset > this.buf.length - this.fs) return;
-      s.channels = null;
+      s.channels = null; s.ui = null;
       this.setup(s);
       if (!s.channels) return;
       this.feed(s, s.done ? s.end : this.pos);
@@ -646,7 +674,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
       out.phase = s.done ? 'done' : s.channels ? 'analyzing' : 'listening';
       out.midi = s.midi; out.auto = s.auto; out.f0 = s.f0; out.hist = s.hist || null;
       if (s.channels) {
-        const r = s.done && s.final ? s.final : this.result(s);
+        const r = s.done && s.final ? s.final : this.stabilize(s, this.result(s));
         out.result = r;
         out.zoom = zoom((r.best && s.channels.find(c => c.n === r.best.n)) || s.channels[0]);
       }
@@ -1264,14 +1292,14 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     let s = 'idle', detail = 'Mute so two strings sound, strike, and hold the key down for 3–5 seconds.';
     if (ust.phase === 'listening') { s = 'listening'; detail = 'Hold the key down…'; }
     if (r) {
-      s = r.status;
+      s = r.shown || r.status; // the steadied verdict
       if (s === 'listening') detail = 'Hold the key down — about 3 seconds of ringing needed.';
       else if (r.df != null) detail = rate(r.best.fb) + ' on partial ' + r.best.n + ' · strings about ' + cfmt(r.cents) + ' apart';
       else detail = 'No beat in ' + r.T.toFixed(1) + ' s of ringing · within ' + cfmt(r.boundCents);
     }
     v.dataset.s = s; $('word').textContent = WORDS[s]; $('detail').textContent = detail;
     const same = eng.history.filter(h => h.midi === ust.midi && h !== ust.hist), prev = same[same.length - 1];
-    const cur = ust.hist || (r ? { status: r.status, df: r.df, bound: r.bound } : null);
+    const cur = ust.hist || (r ? { status: r.shown || r.status, df: r.df, bound: r.bound } : null);
     $('trend').textContent = prev && Date.now() - prev.t < 5 * 60e3 ? trend(cur, prev) : '';
     drawRows(r); drawZoom(ust.zoom, r); drawHist(midi);
   }
