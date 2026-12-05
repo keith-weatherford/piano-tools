@@ -42,7 +42,7 @@ button:disabled{opacity:.45}
 .hint{font-size:13px;color:var(--soft);margin:6px 0 0}
 .row2{display:flex;gap:10px;flex-wrap:wrap}.row2>button{flex:1 1 140px}
 .tonebox{display:flex;align-items:center;gap:10px;margin-top:10px}.tonebox>button{flex:0 0 auto;min-width:120px}.tonebox input[type=range]{flex:1 1 auto}
-#tone.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#tauto{width:100%;margin-top:8px}#tauto.on,#tone.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .micbox{margin-top:10px;font-size:14px;color:var(--soft)}.micbox select{width:100%;min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 8px;margin-top:4px}
 .micwarn{color:var(--beat,#c0392b);font-weight:600}
 [hidden]{display:none!important}
@@ -132,6 +132,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
       <div class="note"><span class="big" id="tkey">A4</span><span class="sub" id="tsec">Middle · 1 of 32</span></div>
       <button id="tnext" type="button" aria-label="Next key">›</button>
     </div>
+    <button id="tauto" type="button" aria-pressed="false">Auto: off · tap to follow the key struck</button>
     <button id="heard" type="button" hidden></button>
     <div class="dial" id="dial" data-s="idle" aria-live="polite">
       <div id="cents">—</div>
@@ -1070,7 +1071,121 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
     }
   }
 
-  const api = { measureNote, fitModel, reliable, isReliable, modelB, DEFAULT_MODEL, computeCurve, octaveType, listenPartial, tuningOrder, QUICK_KEYS, suggestRaise, Meter, partial, et, cents, noteName, noteFreq, LO, HI };
+
+  // ---------- Follow the struck key (Tune auto mode) ----------
+  // Decides once per strike, about 0.75 s in, whether the Tune tab should jump to the key just struck.
+  // 1) The detector must name the same key in two windows after the attack (0.2 s and 0.4 s).
+  // 2) That key and the keys around it are checked against the curve: a candidate must sound its own
+  //    partials (ones the current key lacks) clearly more than the current key sounds its own, and the
+  //    strike's pitch, read precisely from one low partial, must sit within 50 cents of the candidate's
+  //    target (35 cents for keys one or two semitones from the current one).
+  const FOLLOW_WIN = [0.2, 0.4];
+  // getK(m) -> { f, B }: the key's target on the tuning curve (falls back to equal temperament)
+  const keyOf = (m, getK) => { const k = getK && getK(m); return k ? k : { f: noteFreq(m), B: modelB(DEFAULT_MODEL, m) }; };
+  function keyPartials(m, fmax, getK) { // partials up to a common ceiling, so two keys are compared over the same range
+    const { f, B } = keyOf(m, getK), out = [];
+    for (let n = 1; n <= 40; n++) { const fp = partial(f, B, n); if (fp > fmax) break; out.push(fp); }
+    return out;
+  }
+  function peakAt(sp, fp) { // peak within 65 cents of fp, with its height over the local noise
+    const pk = peak(sp, fp * Math.pow(2, -65 / 1200), fp * Math.pow(2, 65 / 1200));
+    if (!pk || pk.edge) return null;
+    const lo = Math.floor(fp * 0.85 / sp.df), hi = Math.min(sp.mag.length - 1, Math.ceil(fp * 1.15 / sp.df)), v = [];
+    for (let k = lo; k <= hi; k++) v.push(sp.mag[k]);
+    v.sort((p, q) => p - q);
+    pk.snr = pk.mag / (v[v.length >> 1] + 1e-12);
+    return pk;
+  }
+  const snrAt = (sp, fp) => { const pk = peakAt(sp, fp); return pk ? pk.snr : 0; };
+  function ownEvidence(sp, m, other, getK) { // share of m's own partials (ones 'other' lacks) that are sounding, and how far off they sit
+    const fmax = Math.min(9000, Math.max(4000, 2.1 * Math.max(noteFreq(m), noteFreq(other))));
+    const mine = keyPartials(m, fmax, getK).slice(0, 10), theirs = keyPartials(other, fmax, getK);
+    let n = 0, hit = 0; const offs = [];
+    for (const fp of mine) {
+      if (fp < 70 * sp.df) continue; // too low to tell a semitone apart in a 0.7 s window (bass fundamentals)
+      if (theirs.some(g => Math.abs(1200 * Math.log2(fp / g)) < 70)) continue; // shared partial: no evidence either way
+      n++;
+      const pk = peakAt(sp, fp);
+      if (pk && pk.snr >= 6) { hit++; offs.push(1200 * Math.log2(pk.freq / fp)); }
+    }
+    offs.sort((p, q) => p - q);
+    return { share: n ? hit / n : null, off: offs.length ? offs[offs.length >> 1] : null };
+  }
+  // How far (cents) the struck string sits from key m's target on the curve, read from the phase slope of one
+  // low partial (lowest one at or above 120 Hz, so stiffness errors stay small) between 0.2 and 0.7 s.
+  function strikeOffset(eng, st, m, getK) {
+    const { f, B } = keyOf(m, getK), n = Math.max(1, Math.ceil(120 / f));
+    const fp = partial(f, B, n), fs = eng.fs, a = st.onset + Math.round(0.2 * fs), b = st.onset + Math.round(0.7 * fs);
+    if (eng.pos < b) return null;
+    const ch = new U.Channel(fs, n, fp, clamp(0.07 * fp, 8, 40), Math.max(1, Math.round(fs / 400)));
+    const x = eng.raw(a, b); ch.process(x, 0, x.length);
+    const skip = Math.round(0.05 * ch.fd); // let the filter settle
+    let sw = 0, st_ = 0, sp = 0, stt = 0, stp = 0, prev = null, acc = 0, mmax = 0;
+    for (let i = skip; i < ch.re.length; i++) mmax = Math.max(mmax, Math.hypot(ch.re[i], ch.im[i]));
+    if (!(mmax > 0)) return null;
+    for (let i = skip; i < ch.re.length; i++) {
+      const ph = Math.atan2(ch.im[i], ch.re[i]);
+      if (prev !== null) { let d = ph - prev; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; acc += d; }
+      prev = ph;
+      const t = i / ch.fd, w = (Math.hypot(ch.re[i], ch.im[i]) / mmax) ** 2;
+      sw += w; st_ += w * t; sp += w * acc; stt += w * t * t; stp += w * t * acc;
+    }
+    const den = sw * stt - st_ * st_;
+    if (den <= 0) return null;
+    const df = (sw * stp - st_ * sp) / den / (2 * Math.PI);
+    return cents(fp + df, fp);
+  }
+  function followKey(eng, cur, getK) {
+    const st = eng && eng.strike;
+    if (!st || st.followChecked || st.done) return null;
+    const fs = eng.fs, N = 16384, wins = FOLLOW_WIN.map(t => st.onset + Math.round(t * fs));
+    if (eng.pos < Math.max(wins[wins.length - 1] + N, st.onset + Math.round(0.7 * fs))) return null; // windows not filled yet
+    st.followChecked = true;
+    const dets = wins.map(w => U.detectNote(eng.raw(w, w + N), fs));
+    if (dets.some(d => !d) || dets.some(d => d.midi !== dets[0].midi)) return null;
+    // The detector can be a semitone or an octave out on stiff treble strings and in the low bass, so
+    // check its answer and the keys around it (and the next keys along from the current one) against
+    // the curve, and keep the ones that fit.
+    const d = dets[0].midi, pool = new Set([d, d - 1, d + 1, d - 12, d + 12, cur - 1, cur + 1, cur - 2, cur + 2]);
+    const x = eng.raw(wins[0], wins[0] + 2 * N), sp = spectrum(x, fs, 2 * N);
+    const fits = (m, ref) => { // does the strike look like key m rather than key ref?
+      const me = ownEvidence(sp, m, ref, getK), them = ownEvidence(sp, ref, m, getK);
+      if (me.share == null) return them.share != null && them.share < 0.25; // m shares every partial with ref
+      if (them.share == null) return me.share >= 0.5;
+      return me.share >= 0.5 && me.share >= 2 * them.share;
+    };
+    const ok = [];
+    for (const m of pool) {
+      if (m < LO || m > HI || m === cur || !fits(m, cur)) continue;
+      const off = strikeOffset(eng, st, m, getK);
+      // next-door keys: a string far out of tune sits between the two (a C 60 cents flat is a B 40 cents
+      // sharp), so the key being tuned gets the benefit of the doubt unless the strike is within 35 cents
+      if (off == null || Math.abs(off) > (Math.abs(m - cur) <= 2 ? 35 : 50)) continue;
+      ok.push({ m, off });
+    }
+    // an octave pair can both fit (the upper key's partials are all among the lower key's): keep the
+    // lower one only if its own (odd) partials are sounding, otherwise the upper one
+    const drop = new Set();
+    const oddShare = m => { // share of key m's odd partials (1, 3, 5) that are sounding
+      const { f, B } = keyOf(m, getK); let n = 0, hit = 0;
+      for (const k of [1, 3, 5]) {
+        const fp = partial(f, B, k);
+        if (fp < 70 * sp.df || fp > 9000) continue;
+        n++; if (snrAt(sp, fp) >= 6) hit++;
+      }
+      return n ? hit / n : 0;
+    };
+    for (const c of ok) for (const o of ok) if (o.m === c.m + 12) drop.add(oddShare(c.m) >= 0.5 ? o.m : c.m);
+    let keep = ok.filter(c => !drop.has(c.m));
+    // any other pair: drop a candidate the other one explains better (e.g. a treble key whose few
+    // partials happen to land on a lower key's upper partials)
+    keep = keep.filter(c => !keep.some(o => o !== c && fits(o.m, c.m) && !fits(c.m, o.m)));
+    keep.sort((p, q) => Math.abs(p.off) - Math.abs(q.off));
+    st.followDebug = { det: d, ok: ok.map(c => c.m + ':' + c.off.toFixed(0)), pick: keep.length ? keep[0].m : null };
+    return keep.length ? keep[0].m : null;
+  }
+
+  const api = { followKey, measureNote, fitModel, reliable, isReliable, modelB, DEFAULT_MODEL, computeCurve, octaveType, listenPartial, tuningOrder, QUICK_KEYS, suggestRaise, Meter, partial, et, cents, noteName, noteFreq, LO, HI };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PianoTune = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
@@ -1084,7 +1199,7 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
 
   // ---------- saved state ----------
   const KEY = 'pianoTuner.v1';
-  const S = Object.assign({ a4: 440, stretch: 0, raiseOn: false, samples: {}, measured: null, done: {}, step: 0, toneVol: 0.4, micId: '' }, load());
+  const S = Object.assign({ a4: 440, stretch: 0, raiseOn: false, samples: {}, measured: null, done: {}, step: 0, toneVol: 0.4, micId: '', autoFollow: false }, load());
   // v2: the old stretch slider could be moved by scrolling; start from standard once
   if (!S.v2) { S.stretch = 0; S.v2 = true; save(); }
   function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } }
@@ -1297,7 +1412,13 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
   $('tnext').addEventListener('click', () => goStep(S.step + 1));
   $('next').addEventListener('click', () => goStep(S.step + 1));
   $('tuni').addEventListener('click', () => { setUManual(stepKey()); location.hash = '#unison'; });
-  let heardMidi = null;
+  let heardMidi = null, followFlash = -1e9;
+  function setAutoUI() {
+    const b = $('tauto'); b.classList.toggle('on', !!S.autoFollow); b.setAttribute('aria-pressed', !!S.autoFollow);
+    b.textContent = S.autoFollow ? 'Auto: on · following the key struck' : 'Auto: off · tap to follow the key struck';
+  }
+  $('tauto').addEventListener('click', () => { S.autoFollow = !S.autoFollow; save(); setAutoUI(); });
+  setAutoUI();
   $('heard').addEventListener('click', () => { if (heardMidi != null) goStep(ORDER.findIndex(x => x.midi === heardMidi)); });
 
   // strobe: stripes drift right when sharp, left when flat, and stand still in tune
@@ -1348,10 +1469,16 @@ details ol{padding-left:20px;margin:4px 0 12px}details li{margin-bottom:6px}
       $('needle').style.left = (50 + needleX(r.quick != null ? r.quick : c) * 48) + '%';
       if (r.settled && !S.done[stepKey()]) { S.done[stepKey()] = { c: Math.round(c * 10) / 10, t: Date.now() }; save(); renderTuneStatic(); }
     }
-    // a strike on a different key: offer to jump there
+    // auto mode: jump to the key just struck (decided once per strike, about 0.8 s in)
+    if (S.autoFollow) {
+      const m = T.followKey(eng, stepKey(), mm => curve.byMidi(mm));
+      if (m != null) { goStep(ORDER.findIndex(x => x.midi === m)); followFlash = performance.now(); }
+      $('tauto').textContent = performance.now() - followFlash < 2500 ? 'Auto: followed to ' + nm(stepKey()) : 'Auto: on · following the key struck';
+    }
+    // a strike on a different key: offer to jump there (auto mode does it by itself)
     const st = eng.strike;
     heardMidi = null;
-    if (st && st.auto != null && !st.done && st.auto !== stepKey()) heardMidi = st.auto;
+    if (!S.autoFollow && st && st.auto != null && !st.done && st.auto !== stepKey()) heardMidi = st.auto;
     $('heard').hidden = heardMidi == null;
     if (heardMidi != null) $('heard').textContent = 'Heard ' + nm(heardMidi) + ' \u00b7 go there';
   }
